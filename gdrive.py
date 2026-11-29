@@ -30,6 +30,10 @@ class GoogleDriveError(Exception):
     """خطأ أثناء الاتصال بـ Google Drive أو المصادقة."""
 
 
+class GoogleNetworkError(GoogleDriveError):
+    """تعذر الوصول إلى خوادم Google (انقطاع الإنترنت أو DNS)."""
+
+
 def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -52,7 +56,9 @@ def _http_json(
         err_body = exc.read().decode("utf-8", errors="replace")
         raise GoogleDriveError(f"خطأ من خادم Google ({exc.code}): {err_body}") from exc
     except urllib.error.URLError as exc:
-        raise GoogleDriveError(f"تعذر الاتصال بالإنترنت أو بخدمة Google: {exc.reason}") from exc
+        raise GoogleNetworkError(f"تعذر الاتصال بالإنترنت أو بخدمة Google: {exc.reason}") from exc
+    except (TimeoutError, OSError) as exc:
+        raise GoogleNetworkError(f"تعذر الاتصال بالإنترنت أو بخدمة Google: {exc}") from exc
 
 
 class GoogleDriveClient:
@@ -101,6 +107,9 @@ class GoogleDriveClient:
                 try:
                     refreshed = self._refresh_token(tok["refresh_token"])
                     return refreshed["access_token"]
+                except GoogleNetworkError:
+                    # انقطاع الإنترنت لا يعني انتهاء الجلسة: لا نفتح صفحة تسجيل الدخول.
+                    raise
                 except GoogleDriveError:
                     pass
 
@@ -325,7 +334,9 @@ class GoogleDriveClient:
             err_body = exc.read().decode("utf-8", errors="replace")
             raise GoogleDriveError(f"فشل تحميل النسخة من Google Drive ({exc.code}): {err_body}") from exc
         except urllib.error.URLError as exc:
-            raise GoogleDriveError(f"تعذر الاتصال بـ Google Drive: {exc.reason}") from exc
+            raise GoogleNetworkError(f"تعذر الاتصال بـ Google Drive: {exc.reason}") from exc
+        except (TimeoutError, OSError) as exc:
+            raise GoogleNetworkError(f"تعذر الاتصال بـ Google Drive: {exc}") from exc
 
     def find_sync_file(self) -> dict[str, Any] | None:
         """البحث عن ملف المزامنة المشترك almostafa-sync.json داخل مجلد المصطفي."""

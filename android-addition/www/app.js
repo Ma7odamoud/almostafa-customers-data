@@ -1091,7 +1091,19 @@ function bindEvents() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    if (window.Capacitor?.isNativePlatform?.()) {
+      // داخل تطبيق الأندرويد الملفات موجودة أصلاً في الـ APK؛ الكاش القديم كان يمنع
+      // وصول التحديثات (يظل يعرض app.js و gdrive.js القديمة حتى بعد تثبيت نسخة جديدة).
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+        .catch(() => {});
+      if (window.caches) {
+        caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).catch(() => {});
+      }
+    } else {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
   }
   bindEvents();
   try {

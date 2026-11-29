@@ -1,4 +1,5 @@
-const CACHE_NAME = "almostafa-android-v1";
+// v2: network-first حتى تصل التحديثات دائماً (v1 كان يعرض ملفات قديمة للأبد)
+const CACHE_NAME = "almostafa-android-v2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -33,15 +34,14 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      return (
-        cached ||
-        fetch(event.request).then((resp) => {
+    fetch(event.request)
+      .then((resp) => {
+        if (resp && resp.ok) {
           const copy = resp.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          return resp;
-        })
-      );
-    })
+        }
+        return resp;
+      })
+      .catch(() => caches.match(event.request))
   );
 });

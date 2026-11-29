@@ -30,6 +30,20 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Add native Google sign-in plugin (LoopbackOAuth)
+        run: |
+          SRC=android/app/src/main/java/com/almostafa/tailoring
+          mkdir -p "$SRC"
+          cp native/MainActivity.java "$SRC/MainActivity.java"
+          cp native/LoopbackOAuthPlugin.java "$SRC/LoopbackOAuthPlugin.java"
+          # رابط "العودة إلى التطبيق" بعد تسجيل الدخول: almostafa://oauth-done
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'android:scheme="almostafa"' "$MANIFEST"; then
+            perl -0pi -e 's#(</intent-filter>)#$1\n            <intent-filter>\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <category android:name="android.intent.category.BROWSABLE" />\n                <data android:scheme="almostafa" />\n            </intent-filter>#' "$MANIFEST"
+          fi
+          grep -n 'almostafa' "$MANIFEST"
+          grep -n 'INTERNET' "$MANIFEST"
+
       - name: Copy app logo to Android launcher icons
         run: |
           for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do

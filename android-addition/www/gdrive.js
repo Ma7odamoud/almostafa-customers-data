@@ -96,6 +96,66 @@
     return b64url(new Uint8Array(hash));
   }
 
+  const NETWORK_ERROR_MSG =
+    "تعذر الاتصال بخوادم Google. تأكد من اتصال الهاتف بالإنترنت، ومن إيقاف «توفير البيانات» أو تقييد بيانات الخلفية لتطبيق المصطفي، ثم أعد المحاولة.";
+
+  class NetworkError extends Error {}
+
+  function sleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+  }
+
+  /**
+   * أندرويد يمنع غالباً اتصال التطبيقات الموجودة في الخلفية بالإنترنت (توفير البيانات / البطارية)،
+   * وهذا يسبب خطأ: Unable to resolve host "oauth2.googleapis.com".
+   * لذلك ننتظر حتى يعود التطبيق للواجهة قبل أي طلب شبكة بعد تسجيل الدخول من المتصفح.
+   */
+  function waitUntilVisible(timeoutMs = 10 * 60 * 1000) {
+    if (document.visibilityState === "visible") return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        if (document.visibilityState !== "visible") return;
+        document.removeEventListener("visibilitychange", done);
+        clearTimeout(timer);
+        // مهلة قصيرة حتى يستعيد النظام اتصال الشبكة للتطبيق
+        setTimeout(resolve, 700);
+      };
+      const timer = setTimeout(() => {
+        document.removeEventListener("visibilitychange", done);
+        resolve();
+      }, timeoutMs);
+      document.addEventListener("visibilitychange", done);
+    });
+  }
+
+  function isNetworkFailure(err) {
+    const msg = String((err && err.message) || err || "");
+    return (
+      err instanceof TypeError ||
+      /resolve host|hostname|network|failed to fetch|timeout|timed out|connect|unreachable|ENOTFOUND|SSL/i.test(msg)
+    );
+  }
+
+  /** طلب POST مع إعادة المحاولة عند فشل الشبكة فقط (وليس عند رفض Google للطلب). */
+  async function postFormWithRetry(url, params, attempts = 4) {
+    let lastErr = null;
+    for (let i = 0; i < attempts; i++) {
+      await waitUntilVisible();
+      try {
+        return await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: params.toString(),
+        });
+      } catch (err) {
+        lastErr = err;
+        if (!isNetworkFailure(err)) throw err;
+        await sleep(1500 * (i + 1));
+      }
+    }
+    throw new NetworkError(`${NETWORK_ERROR_MSG}\n(${(lastErr && lastErr.message) || lastErr})`);
+  }
+
   async function refreshAccessToken(refreshToken) {
     const body = new URLSearchParams({
       client_id: cfg().GOOGLE_CLIENT_ID.trim(),
@@ -105,11 +165,7 @@
     if ((cfg().GOOGLE_CLIENT_SECRET || "").trim()) {
       body.set("client_secret", cfg().GOOGLE_CLIENT_SECRET.trim());
     }
-    const res = await fetch(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: body.toString(),
-    });
+    const res = await postFormWithRetry(TOKEN_URL, body, 2);
     if (!res.ok) {
       throw new Error("انتهت صلاحية جلسة Google، يرجى تسجيل الدخول مرة أخرى.");
     }
@@ -166,11 +222,8 @@
       tokenBody.set("client_secret", cfg().GOOGLE_CLIENT_SECRET.trim());
     }
 
-    const res = await fetch(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: tokenBody.toString(),
-    });
+    // الكود صالح لعدة دقائق: ننتظر عودة المستخدم للتطبيق ثم نستبدله بالتوكن مع إعادة المحاولة.
+    const res = await postFormWithRetry(TOKEN_URL, tokenBody, 5);
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
       throw new Error(`فشل إتمام المصادقة مع Google (${res.status}): ${txt}`);
@@ -196,7 +249,10 @@
     if (tok && tok.refresh_token) {
       try {
         return await refreshAccessToken(tok.refresh_token);
-      } catch (_) {}
+      } catch (err) {
+        // انقطاع الإنترنت لا يعني انتهاء الجلسة: لا نطلب تسجيل دخول جديد في هذه الحالة.
+        if (err instanceof NetworkError) throw err;
+      }
     }
 
     if (!interactive) {
@@ -205,6 +261,13 @@
 
     if (getLoopbackOAuth()) {
       return nativeLoopbackSignIn();
+    }
+
+    if (window.Capacitor?.isNativePlatform?.()) {
+      // جوجل تمنع تسجيل الدخول من داخل WebView، فلا فائدة من Google Identity Services هنا.
+      throw new Error(
+        "إضافة تسجيل الدخول (LoopbackOAuth) غير موجودة في هذا الإصدار من التطبيق. أعد بناء الـ APK من GitHub Actions."
+      );
     }
 
     if (!window.google?.accounts?.oauth2) {
@@ -234,13 +297,26 @@
 
   async function driveFetch(url, options = {}, interactive = true) {
     const token = await ensureAccessToken(interactive);
-    const res = await fetch(url, {
-      ...options,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(options.headers || {}),
-      },
-    });
+    await waitUntilVisible();
+    let res;
+    try {
+      res = await fetch(url, {
+        ...options,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(options.headers || {}),
+        },
+      });
+    } catch (err) {
+      if (isNetworkFailure(err)) {
+        throw new NetworkError(`${NETWORK_ERROR_MSG}\n(${err.message || err})`);
+      }
+      throw err;
+    }
+    if (res.status === 401 && memToken) {
+      // التوكن انتهى قبل موعده: نجبر التحديث في المحاولة القادمة
+      memToken.expires_at = 0;
+    }
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
       throw new Error(`خطأ من Google Drive (${res.status}): ${txt}`);
