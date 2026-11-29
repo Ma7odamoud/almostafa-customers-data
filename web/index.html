@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>المصطفي</title>
+  <link rel="icon" type="image/png" href="/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/logo.png" alt="المصطفي" class="brand-logo" />
+        <div>
+          <h1 class="brand-title">المصطفي</h1>
+          <p class="brand-sub">إدارة العملاء والمقاسات والمعاملات</p>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="التنقل الرئيسي">
+        <button class="nav-btn active" data-tab="customers">العملاء</button>
+        <button class="nav-btn" data-tab="transactions">سجل المعاملات العام</button>
+        <button class="nav-btn" data-tab="backup">النسخ الاحتياطي</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="btn-sync-now" class="btn btn-gold btn-sm hidden" title="مزامنة مع الموبايل عبر Google Drive">↻ مزامنة</button>
+        <span id="autosave-pill" class="autosave-pill" title="الحفظ التلقائي على القرص الصلب">
+          <span class="dot"></span>
+          <span id="autosave-text">محفوظ تلقائياً</span>
+        </span>
+        <button id="btn-exit-app" class="btn btn-ghost btn-sm" title="إغلاق البرنامج">إغلاق</button>
+      </div>
+    </header>
+
+    <div id="error-banner" class="error-banner hidden" role="alert">
+      <span id="error-banner-text"></span>
+      <button id="error-banner-close" class="btn-close-banner" aria-label="إغلاق">×</button>
+    </div>
+
+    <main class="main-content">
+      <!-- تبويب العملاء -->
+      <section id="tab-customers" class="tab-panel active">
+        <div class="customers-layout">
+          <aside class="customers-sidebar card">
+            <div class="sidebar-header">
+              <h2>قائمة العملاء <span id="customers-count" class="count-badge">0</span></h2>
+              <button id="btn-add-customer" class="btn btn-gold">+ عميل جديد</button>
+            </div>
+
+            <div class="search-box">
+              <input
+                type="search"
+                id="customer-search"
+                placeholder="ابحث بالاسم أو رقم الهاتف..."
+                autocomplete="off"
+              />
+            </div>
+
+            <div id="customers-list" class="customers-list"></div>
+          </aside>
+
+          <section id="customer-detail-panel" class="customer-detail card">
+            <div id="customer-empty-state" class="empty-state">
+              <div class="empty-icon">👔</div>
+              <h3>مرحباً بك في المصطفي</h3>
+              <p>اختر عميلاً من القائمة لعرض مقاساته وسجل معاملاته، أو أضف عميلاً جديداً.</p>
+            </div>
+
+            <div id="customer-detail-content" class="hidden">
+              <div class="detail-header">
+                <div>
+                  <h2 id="detail-name" class="detail-name"></h2>
+                  <div class="detail-meta">
+                    <span id="detail-phone" class="meta-chip"></span>
+                    <span id="detail-created" class="meta-chip"></span>
+                    <span id="detail-delivery" class="meta-chip hidden"></span>
+                    <span id="detail-tailors" class="meta-chip hidden"></span>
+                  </div>
+                </div>
+                <div class="detail-actions">
+                  <button id="btn-whatsapp-detail" class="btn btn-whatsapp hidden">💬 واتساب</button>
+                  <button id="btn-print-slip" class="btn btn-gold">🖨 طباعة ورقة المقاسات</button>
+                  <button id="btn-export-slip-img" class="btn btn-navy-outline">🖼 حفظ المقاسات كصورة</button>
+                  <button id="btn-edit-customer" class="btn btn-navy-outline">تعديل البيانات</button>
+                  <button id="btn-delete-customer" class="btn btn-danger-outline">حذف العميل</button>
+                </div>
+              </div>
+
+              <div class="stats-row">
+                <div class="stat-box">
+                  <span class="stat-label">إجمالي الطلبات</span>
+                  <strong id="cust-stat-total" class="stat-value">0</strong>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">إجمالي المدفوع</span>
+                  <strong id="cust-stat-paid" class="stat-value text-success">0</strong>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">المتبقي</span>
+                  <strong id="cust-stat-balance" class="stat-value text-gold">0</strong>
+                </div>
+              </div>
+
+              <div class="section-block">
+                <h3 class="section-title">المقاسات</h3>
+                <div id="detail-measurements" class="measurements-grid"></div>
+              </div>
+
+              <div id="detail-notes-wrap" class="section-block hidden">
+                <h3 class="section-title">ملاحظات</h3>
+                <p id="detail-notes" class="notes-box"></p>
+              </div>
+
+              <div class="section-block">
+                <div class="section-header-row">
+                  <h3 class="section-title">سجل المعاملات</h3>
+                  <button id="btn-add-tx" class="btn btn-gold btn-sm">+ إضافة معاملة</button>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>التاريخ</th>
+                        <th>نوع الطلب</th>
+                        <th>القماش</th>
+                        <th>الأمتار</th>
+                        <th>الإجمالي</th>
+                        <th>المدفوع</th>
+                        <th>المتبقي</th>
+                        <th>ملاحظة</th>
+                        <th>إجراءات</th>
+                      </tr>
+                    </thead>
+                    <tbody id="customer-tx-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- تبويب سجل المعاملات العام -->
+      <section id="tab-transactions" class="tab-panel">
+        <div class="card">
+          <div class="section-header-row">
+            <h2>سجل المعاملات العام لجميع العملاء</h2>
+            <div class="global-filters">
+              <input
+                type="search"
+                id="global-tx-search"
+                placeholder="بحث باسم العميل، الهاتف، القماش، النوع..."
+                autocomplete="off"
+              />
+              <select id="global-tx-type">
+                <option value="">كل الأنواع</option>
+                <option value="بدلة">بدلة</option>
+                <option value="قميص">قميص</option>
+                <option value="بنطلون">بنطلون</option>
+                <option value="جاكيت">جاكيت</option>
+                <option value="بليزر">بليزر</option>
+                <option value="أخرى">أخرى</option>
+              </select>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="global-tx-unpaid" />
+                <span>المتبقي فقط</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="stats-row">
+            <div class="stat-box">
+              <span class="stat-label">عدد المعاملات</span>
+              <strong id="global-stat-count" class="stat-value">0</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">إجمالي المبالغ</span>
+              <strong id="global-stat-total" class="stat-value">0</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">إجمالي المدفوع</span>
+              <strong id="global-stat-paid" class="stat-value text-success">0</strong>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">إجمالي المتبقي</span>
+              <strong id="global-stat-balance" class="stat-value text-gold">0</strong>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>التاريخ</th>
+                  <th>العميل</th>
+                  <th>الهاتف</th>
+                  <th>نوع الطلب</th>
+                  <th>القماش</th>
+                  <th>الأمتار</th>
+                  <th>الإجمالي</th>
+                  <th>المدفوع</th>
+                  <th>المتبقي</th>
+                  <th>ملاحظة</th>
+                </tr>
+              </thead>
+              <tbody id="global-tx-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- تبويب النسخ الاحتياطي -->
+      <section id="tab-backup" class="tab-panel">
+        <div class="backup-grid">
+          <div class="card">
+            <h2>الحفظ التلقائي المحلي</h2>
+            <p class="muted-text">
+              يتم حفظ جميع بيانات العملاء والمعاملات تلقائياً وفورياً بعد كل تعديل في ملف حقيقي على القرص الصلب:
+            </p>
+            <div id="local-data-path" class="path-box" dir="ltr"></div>
+
+            <hr class="divider" />
+
+            <h3>نسخة احتياطية محلية (ملف JSON)</h3>
+            <p class="muted-text">
+              يمكنك تصدير نسخة احتياطية كاملة إلى جهازك أو فلاشة، أو استيراد نسخة سابقة.
+            </p>
+            <div class="btn-row">
+              <button id="btn-export-local" class="btn btn-gold">تصدير نسخة احتياطية (JSON)</button>
+              <label class="btn btn-navy-outline file-btn">
+                استيراد نسخة احتياطية (JSON)
+                <input type="file" id="input-import-local" accept=".json,application/json" hidden />
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>النسخ الاحتياطي السحابي — Google Drive</h2>
+            <p class="muted-text">
+              احفظ نسخة احتياطية في مجلد <strong>«المصطفي»</strong> على حسابك في Google Drive، أو استرجعها على أي جهاز آخر.
+            </p>
+
+            <div id="gdrive-unconfigured-note" class="notice-box hidden">
+              <strong>ملاحظة:</strong> النسخ الاحتياطي عبر Google Drive غير مفعّل حالياً لأن معرف العميل (OAuth Client ID) غير مضاف في ملف <code>config.py</code>.
+              يعمل البرنامج بالكامل بدون إنترنت ويمكنك استخدام النسخ الاحتياطي المحلي في أي وقت.
+            </div>
+
+            <div id="gdrive-controls">
+              <div class="gdrive-status-row">
+                <span id="gdrive-status-badge" class="status-pill">غير متصل</span>
+                <button id="btn-gdrive-logout" class="btn btn-ghost btn-sm hidden">تسجيل الخروج من Google</button>
+              </div>
+
+              <div class="btn-row">
+                <button id="btn-gdrive-upload" class="btn btn-gold">
+                  رفع نسخة احتياطية على Google Drive
+                </button>
+                <button id="btn-gdrive-restore" class="btn btn-navy-outline">
+                  استرجاع من Google Drive
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- نافذة إضافة / تعديل عميل -->
+  <div id="modal-customer" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="modal-customer-title">إضافة عميل جديد</h3>
+        <button class="modal-close" data-close="modal-customer">×</button>
+      </div>
+      <form id="form-customer" class="modal-body">
+        <input type="hidden" id="cust-id" />
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="cust-name">الاسم <span class="req">*</span></label>
+            <input type="text" id="cust-name" required placeholder="مثال: أحمد محمود" />
+          </div>
+          <div class="form-group">
+            <label for="cust-phone">رقم الهاتف</label>
+            <div class="phone-input-row" dir="ltr">
+              <input type="text" id="cust-country-code" class="country-code-input" value="+20" placeholder="+20" />
+              <input type="text" id="cust-phone" placeholder="1000000000" />
+            </div>
+          </div>
+        </div>
+
+        <h4 class="sub-heading">مقاسات الجاكيت</h4>
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="m-chest">الصدر</label>
+            <input type="text" id="m-chest" />
+          </div>
+          <div class="form-group">
+            <label for="m-belly">بطن</label>
+            <input type="text" id="m-belly" />
+          </div>
+          <div class="form-group">
+            <label for="m-shoulder">كتف</label>
+            <input type="text" id="m-shoulder" />
+          </div>
+          <div class="form-group">
+            <label for="m-sleeve">كم</label>
+            <input type="text" id="m-sleeve" />
+          </div>
+          <div class="form-group">
+            <label for="m-jacketLen">طول</label>
+            <input type="text" id="m-jacketLen" />
+          </div>
+          <div class="form-group">
+            <label for="m-neck">ياقة</label>
+            <input type="text" id="m-neck" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="cust-jacket-notes">ملاحظات الجاكيت</label>
+          <textarea id="cust-jacket-notes" rows="2" placeholder="ملاحظات خاصة بالجاكيت..."></textarea>
+        </div>
+
+        <h4 class="sub-heading">مقاسات البنطلون</h4>
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="m-waist">وسط</label>
+            <input type="text" id="m-waist" />
+          </div>
+          <div class="form-group">
+            <label for="m-seat">هنش</label>
+            <input type="text" id="m-seat" />
+          </div>
+          <div class="form-group">
+            <label for="m-thigh">فخد</label>
+            <input type="text" id="m-thigh" />
+          </div>
+          <div class="form-group">
+            <label for="m-trouserLen">طول</label>
+            <input type="text" id="m-trouserLen" />
+          </div>
+          <div class="form-group">
+            <label for="m-leg">رجل</label>
+            <input type="text" id="m-leg" />
+          </div>
+          <div class="form-group">
+            <label for="m-fly">بتلته</label>
+            <input type="text" id="m-fly" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="cust-trouser-notes">ملاحظات البنطلون</label>
+          <textarea id="cust-trouser-notes" rows="2" placeholder="ملاحظات خاصة بالبنطلون..."></textarea>
+        </div>
+
+        <h4 class="sub-heading">الترزية وموعد التسليم</h4>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="cust-jacket-tailor">اسم ترزي الجاكيت</label>
+            <input type="text" id="cust-jacket-tailor" placeholder="اسم ترزي الجاكيت..." />
+          </div>
+          <div class="form-group">
+            <label for="cust-trouser-tailor">اسم ترزي البنطلون</label>
+            <input type="text" id="cust-trouser-tailor" placeholder="اسم ترزي البنطلون..." />
+          </div>
+          <div class="form-group">
+            <label for="cust-shirt-tailor">اسم ترزي القميص</label>
+            <input type="text" id="cust-shirt-tailor" placeholder="اسم ترزي القميص..." />
+          </div>
+          <div class="form-group">
+            <label for="cust-delivery-date">معاد تسليم البدلة</label>
+            <input type="date" id="cust-delivery-date" />
+          </div>
+        </div>
+
+        <div id="cust-initial-payment-section">
+          <h4 class="sub-heading">القماش والحساب</h4>
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="cust-fabric">القماش</label>
+              <input type="text" id="cust-fabric" placeholder="مثال: صوف إنجليزي" />
+            </div>
+            <div class="form-group">
+              <label for="cust-meters">الأمتار (اختياري)</label>
+              <input type="text" id="cust-meters" placeholder="مثال: 3.5" />
+            </div>
+          </div>
+          <div class="form-grid-3">
+            <div class="form-group">
+              <label for="cust-price">السعر</label>
+              <input type="number" id="cust-price" min="0" step="0.01" value="0" />
+            </div>
+            <div class="form-group">
+              <label for="cust-paid">دفع كام</label>
+              <input type="number" id="cust-paid" min="0" step="0.01" value="0" />
+            </div>
+            <div class="form-group">
+              <label for="cust-remaining">باقي عليه كام</label>
+              <input type="text" id="cust-remaining" readonly value="0" class="readonly-input" />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-footer-spacer"></div>
+
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-gold">حفظ</button>
+          <button type="button" class="btn btn-ghost" data-close="modal-customer">إلغاء</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- نافذة إضافة / تعديل معاملة -->
+  <div id="modal-tx" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-tx-title">إضافة معاملة</h3>
+        <button class="modal-close" data-close="modal-tx">×</button>
+      </div>
+      <form id="form-tx" class="modal-body">
+        <input type="hidden" id="tx-id" />
+        <input type="hidden" id="tx-customer-id" />
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="tx-date">التاريخ <span class="req">*</span></label>
+            <input type="date" id="tx-date" required />
+          </div>
+          <div class="form-group">
+            <label for="tx-item">نوع الطلب <span class="req">*</span></label>
+            <select id="tx-item" required>
+              <option value="بدلة">بدلة</option>
+              <option value="قميص">قميص</option>
+              <option value="بنطلون">بنطلون</option>
+              <option value="جاكيت">جاكيت</option>
+              <option value="بليزر">بليزر</option>
+              <option value="أخرى">أخرى</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="tx-fabric">القماش</label>
+            <input type="text" id="tx-fabric" placeholder="مثال: صوف إنجليزي" />
+          </div>
+          <div class="form-group">
+            <label for="tx-meters">الأمتار (اختياري)</label>
+            <input type="text" id="tx-meters" placeholder="مثال: 3.5" />
+          </div>
+          <div class="form-group">
+            <label for="tx-total">الإجمالي <span class="req">*</span></label>
+            <input type="number" id="tx-total" min="0" step="0.01" required value="0" />
+          </div>
+          <div class="form-group">
+            <label for="tx-paid">المدفوع <span class="req">*</span></label>
+            <input type="number" id="tx-paid" min="0" step="0.01" required value="0" />
+          </div>
+        </div>
+
+        <div class="balance-preview">
+          <span>المتبقي المحسوب تلقائياً:</span>
+          <strong id="tx-balance-preview">0</strong>
+        </div>
+
+        <div class="form-group">
+          <label for="tx-note">ملاحظة</label>
+          <input type="text" id="tx-note" placeholder="ملاحظة عن الطلب..." />
+        </div>
+
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-gold">حفظ المعاملة</button>
+          <button type="button" class="btn btn-ghost" data-close="modal-tx">إلغاء</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- نافذة استرجاع من Google Drive -->
+  <div id="modal-gdrive-list" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>اختر نسخة احتياطية للاسترجاع من Google Drive</h3>
+        <button class="modal-close" data-close="modal-gdrive-list">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="gdrive-files-list" class="gdrive-files-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost" data-close="modal-gdrive-list">إغلاق</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- نافذة تأكيد -->
+  <div id="modal-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="confirm-title">تأكيد</h3>
+        <button class="modal-close" data-close="modal-confirm">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-message"></p>
+      </div>
+      <div class="modal-footer">
+        <button id="confirm-ok" class="btn btn-danger">تأكيد</button>
+        <button id="confirm-cancel" class="btn btn-ghost" data-close="modal-confirm">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- نافذة اختيار نوع ورقة المقاسات (الجاكيت / البنطلون / الاتنين) -->
+  <div id="modal-slip-choice" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="slip-choice-title">اختر ورقة المقاسات</h3>
+        <button class="modal-close" data-close="modal-slip-choice">×</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <button class="btn btn-gold" data-slip-scope="jacket">ورقة مقاسات الجاكيت فقط</button>
+        <button class="btn btn-navy-outline" data-slip-scope="trouser">ورقة مقاسات البنطلون فقط</button>
+        <button class="btn btn-navy-outline" data-slip-scope="both">الجاكيت والبنطلون معاً (صفحة واحدة)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- إشعار منبثق -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- ورقة الطباعة: تحتوي فقط على اسم العميل والمقاسات والملاحظات بدون أي أسعار أو هواتف -->
+  <section id="print-slip" aria-hidden="true">
+    <div class="slip-header">
+      <img src="/logo.png" alt="المصطفي" class="slip-logo" />
+      <div class="slip-subtitle">ورقة مقاسات العميل</div>
+    </div>
+    <div class="slip-customer">
+      <span>اسم العميل:</span>
+      <strong id="slip-customer-name"></strong>
+    </div>
+    <table class="slip-table">
+      <tbody id="slip-measurements-body"></tbody>
+    </table>
+    <div id="slip-notes-box" class="slip-notes hidden">
+      <strong>ملاحظات:</strong>
+      <p id="slip-notes-text"></p>
+    </div>
+  </section>
+
+  <script src="/app.js"></script>
+</body>
+</html>

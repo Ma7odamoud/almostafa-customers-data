@@ -1,0 +1,8 @@
+{
+  "appId": "com.almostafa.tailoring",
+  "appName": "المصطفي",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  }
+}

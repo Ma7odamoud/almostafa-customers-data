@@ -1,0 +1,20 @@
+{
+  "name": "المصطفي — إدارة العملاء",
+  "short_name": "المصطفي",
+  "description": "برنامج المصطفي لإدارة العملاء والمقاسات والمعاملات",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#0e1a2b",
+  "theme_color": "#0e1a2b",
+  "icons": [
+    {
+      "src": "./logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

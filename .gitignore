@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+.android-build-tools/
+*.apk
+*.exe
+.venv/
+config.py
+android-addition/www/config.js
+android-addition/node_modules/

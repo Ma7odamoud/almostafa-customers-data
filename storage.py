@@ -1,0 +1,571 @@
+"""
+إدارة حفظ البيانات محلياً على القرص الصلب بصيغة JSON مع التحقق الكامل من البنية.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import threading
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+MEASUREMENT_KEYS = (
+    "chest",
+    "belly",
+    "shoulder",
+    "sleeve",
+    "jacketLen",
+    "neck",
+    "waist",
+    "seat",
+    "thigh",
+    "trouserLen",
+    "leg",
+    "fly",
+)
+
+ALLOWED_ORDER_TYPES = ("بدلة", "قميص", "بنطلون", "جاكيت", "بليزر", "أخرى")
+
+
+class StorageError(Exception):
+    """خطأ في قراءة أو كتابة ملفات البيانات."""
+
+
+class ValidationError(Exception):
+    """خطأ في التحقق من صحة البيانات أو ملف الاستيراد."""
+
+
+def empty_database() -> dict[str, Any]:
+    """إنشاء قاعدة بيانات فارغة بالبنية القياسية."""
+    return {
+        "customers": [],
+        "seq": 1,
+        "syncMeta": {
+            "updatedAt": datetime.utcnow().isoformat() + "Z",
+            "deletedCustomers": {},
+            "deletedTransactions": {},
+        },
+    }
+
+
+def _to_str(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (str, int, float)):
+        return str(value)
+    raise ValidationError("قيمة نصية غير صالحة في الملف.")
+
+
+def _to_number(value: Any, field_name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValidationError(f"الحقل «{field_name}» يجب أن يكون رقماً.")
+    num = float(value)
+    if num < 0:
+        raise ValidationError(f"الحقل «{field_name}» لا يمكن أن يكون سالباً.")
+    return round(num, 2)
+
+
+def validate_and_normalize_data(raw: Any) -> dict[str, Any]:
+    """
+    التحقق الصارم من بنية ملف البيانات (متوافق مع النسخة السابقة):
+    {
+      "customers": [{
+        "id": int, "name": str, "phone": str, "notes": str, "createdAt": "YYYY-MM-DD",
+        "measurements": {"jacketLen": str, ...},
+        "transactions": [{"id": int, "date": "YYYY-MM-DD", "item": str, "fabric": str,
+                          "meters": str, "total": number, "paid": number, "note": str}]
+      }],
+      "seq": int
+    }
+    """
+    if not isinstance(raw, dict):
+        raise ValidationError("الملف غير صالح: يجب أن يحتوي على كائن JSON رئيسي.")
+
+    if "customers" not in raw or not isinstance(raw["customers"], list):
+        raise ValidationError("الملف غير صالح: قائمة العملاء (customers) مفقودة أو غير صحيحة.")
+
+    if "seq" not in raw or isinstance(raw["seq"], bool) or not isinstance(raw["seq"], int):
+        raise ValidationError("الملف غير صالح: رقم التسلسل (seq) مفقود أو غير صحيح.")
+
+    max_id = 0
+    seen_customer_ids: set[int] = set()
+    normalized_customers: list[dict[str, Any]] = []
+
+    for idx, cust in enumerate(raw["customers"], start=1):
+        if not isinstance(cust, dict):
+            raise ValidationError(f"بيانات العميل رقم {idx} غير صالحة.")
+
+        cid = cust.get("id")
+        if isinstance(cid, bool) or not isinstance(cid, int) or cid <= 0:
+            raise ValidationError(f"معرّف العميل رقم {idx} غير صالح.")
+        if cid in seen_customer_ids:
+            raise ValidationError(f"يوجد تكرار في معرّف العميل ({cid}).")
+        seen_customer_ids.add(cid)
+        max_id = max(max_id, cid)
+
+        name = _to_str(cust.get("name")).strip()
+        if not name:
+            raise ValidationError(f"اسم العميل رقم {idx} مطلوب ولا يمكن أن يكون فارغاً.")
+
+        phone = _to_str(cust.get("phone", "")).strip()
+        notes = _to_str(cust.get("notes", ""))
+        created_at = _to_str(cust.get("createdAt", date.today().isoformat())).strip() or date.today().isoformat()
+
+        raw_meas = cust.get("measurements")
+        if not isinstance(raw_meas, dict):
+            raise ValidationError(f"مقاسات العميل «{name}» غير صالحة.")
+        measurements = {k: _to_str(raw_meas.get(k, "")).strip() for k in MEASUREMENT_KEYS}
+
+        raw_txs = cust.get("transactions")
+        if not isinstance(raw_txs, list):
+            raise ValidationError(f"سجل معاملات العميل «{name}» غير صالح.")
+
+        normalized_txs: list[dict[str, Any]] = []
+        seen_tx_ids: set[int] = set()
+        for tidx, tx in enumerate(raw_txs, start=1):
+            if not isinstance(tx, dict):
+                raise ValidationError(f"المعاملة رقم {tidx} للعميل «{name}» غير صالحة.")
+            tid = tx.get("id")
+            if isinstance(tid, bool) or not isinstance(tid, int) or tid <= 0:
+                raise ValidationError(f"معرّف المعاملة رقم {tidx} للعميل «{name}» غير صالح.")
+            if tid in seen_tx_ids:
+                raise ValidationError(f"يوجد تكرار في معرّف المعاملة ({tid}) للعميل «{name}».")
+            seen_tx_ids.add(tid)
+            max_id = max(max_id, tid)
+
+            tx_date = _to_str(tx.get("date", date.today().isoformat())).strip() or date.today().isoformat()
+            item = _to_str(tx.get("item", "أخرى")).strip() or "أخرى"
+            fabric = _to_str(tx.get("fabric", "")).strip()
+            meters = _to_str(tx.get("meters", "")).strip()
+            total = _to_number(tx.get("total", 0), "الإجمالي")
+            paid = _to_number(tx.get("paid", 0), "المدفوع")
+            note = _to_str(tx.get("note", ""))
+
+            normalized_txs.append(
+                {
+                    "id": tid,
+                    "date": tx_date,
+                    "item": item,
+                    "fabric": fabric,
+                    "meters": meters,
+                    "total": total,
+                    "paid": paid,
+                    "note": note,
+                    "updatedAt": _to_str(tx.get("updatedAt", "")) or None,
+                }
+            )
+            if normalized_txs[-1]["updatedAt"] is None:
+                del normalized_txs[-1]["updatedAt"]
+
+        cust_obj: dict[str, Any] = {
+            "id": cid,
+            "name": name,
+            "phone": phone,
+            "notes": notes,
+            "jacketNotes": _to_str(cust.get("jacketNotes", "")),
+            "trouserNotes": _to_str(cust.get("trouserNotes", "")),
+            "jacketTailor": _to_str(cust.get("jacketTailor", "")).strip(),
+            "trouserTailor": _to_str(cust.get("trouserTailor", "")).strip(),
+            "shirtTailor": _to_str(cust.get("shirtTailor", "")).strip(),
+            "deliveryDate": _to_str(cust.get("deliveryDate", "")).strip(),
+            "createdAt": created_at,
+            "measurements": measurements,
+            "transactions": normalized_txs,
+        }
+        if cust.get("updatedAt"):
+            cust_obj["updatedAt"] = _to_str(cust.get("updatedAt"))
+        normalized_customers.append(cust_obj)
+
+    seq = max(raw["seq"], max_id + 1)
+    result: dict[str, Any] = {"customers": normalized_customers, "seq": seq}
+    if isinstance(raw.get("syncMeta"), dict):
+        sm = raw["syncMeta"]
+        result["syncMeta"] = {
+            "updatedAt": _to_str(sm.get("updatedAt", "")),
+            "deletedCustomers": sm.get("deletedCustomers") if isinstance(sm.get("deletedCustomers"), dict) else {},
+            "deletedTransactions": sm.get("deletedTransactions") if isinstance(sm.get("deletedTransactions"), dict) else {},
+        }
+    return result
+
+
+class LocalDataStore:
+    """مخزن البيانات المحلي مع الحفظ التلقائي الفوري والكتابة الذرية الآمنة."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = Path(data_dir)
+        self.data_file = self.data_dir / "customers_data.json"
+        self.backup_file = self.data_dir / "customers_data.bak.json"
+        self._lock = threading.RLock()
+        self._data: dict[str, Any] = empty_database()
+        self._ensure_loaded()
+
+    def _ensure_dir(self) -> None:
+        try:
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise StorageError(f"تعذر إنشاء مجلد البيانات ({self.data_dir}): {exc}") from exc
+
+    def _ensure_loaded(self) -> None:
+        with self._lock:
+            self._ensure_dir()
+            if not self.data_file.exists():
+                self._data = empty_database()
+                self._write_to_disk(self._data)
+                return
+
+            try:
+                raw_text = self.data_file.read_text(encoding="utf-8")
+                parsed = json.loads(raw_text)
+                self._data = validate_and_normalize_data(parsed)
+            except Exception as exc:
+                raise StorageError(
+                    f"تعذر قراءة ملف البيانات ({self.data_file}): {exc}"
+                ) from exc
+
+    def _write_to_disk(self, data: dict[str, Any]) -> None:
+        self._ensure_dir()
+        serialized = json.dumps(data, ensure_ascii=False, indent=2)
+        tmp_file = self.data_dir / "customers_data.tmp.json"
+        try:
+            if self.data_file.exists():
+                try:
+                    self.backup_file.write_text(
+                        self.data_file.read_text(encoding="utf-8"), encoding="utf-8"
+                    )
+                except OSError:
+                    pass
+            tmp_file.write_text(serialized, encoding="utf-8")
+            os.replace(tmp_file, self.data_file)
+        except OSError as exc:
+            raise StorageError(
+                f"فشل حفظ البيانات على القرص ({self.data_file}). تأكد من مساحة القرص وصلاحيات الكتابة: {exc}"
+            ) from exc
+
+    def get_all(self) -> dict[str, Any]:
+        with self._lock:
+            return copy.deepcopy(self._data)
+
+    def _next_id(self) -> int:
+        nid = self._data["seq"]
+        self._data["seq"] = nid + 1
+        return nid
+
+    def add_customer(self, payload: dict[str, Any]) -> dict[str, Any]:
+        name = _to_str(payload.get("name", "")).strip()
+        if not name:
+            raise ValidationError("اسم العميل مطلوب.")
+
+        phone = _to_str(payload.get("phone", "")).strip()
+        notes = _to_str(payload.get("notes", ""))
+        jacket_notes = _to_str(payload.get("jacketNotes", ""))
+        trouser_notes = _to_str(payload.get("trouserNotes", ""))
+        jacket_tailor = _to_str(payload.get("jacketTailor", "")).strip()
+        trouser_tailor = _to_str(payload.get("trouserTailor", "")).strip()
+        shirt_tailor = _to_str(payload.get("shirtTailor", "")).strip()
+        delivery_date = _to_str(payload.get("deliveryDate", "")).strip()
+        raw_meas = payload.get("measurements") or {}
+        if not isinstance(raw_meas, dict):
+            raise ValidationError("بيانات المقاسات غير صالحة.")
+        measurements = {k: _to_str(raw_meas.get(k, "")).strip() for k in MEASUREMENT_KEYS}
+
+        with self._lock:
+            snapshot = copy.deepcopy(self._data)
+            now_iso = datetime.utcnow().isoformat() + "Z"
+            customer = {
+                "id": self._next_id(),
+                "name": name,
+                "phone": phone,
+                "notes": notes,
+                "jacketNotes": jacket_notes,
+                "trouserNotes": trouser_notes,
+                "jacketTailor": jacket_tailor,
+                "trouserTailor": trouser_tailor,
+                "shirtTailor": shirt_tailor,
+                "deliveryDate": delivery_date,
+                "createdAt": date.today().isoformat(),
+                "updatedAt": now_iso,
+                "measurements": measurements,
+                "transactions": [],
+            }
+            self._data["customers"].append(customer)
+            self._touch_sync_meta(now_iso)
+            try:
+                self._write_to_disk(self._data)
+            except Exception:
+                self._data = snapshot
+                raise
+            return copy.deepcopy(customer)
+
+    def update_customer(self, customer_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        name = _to_str(payload.get("name", "")).strip()
+        if not name:
+            raise ValidationError("اسم العميل مطلوب.")
+
+        phone = _to_str(payload.get("phone", "")).strip()
+        notes = _to_str(payload.get("notes", ""))
+        jacket_notes = _to_str(payload.get("jacketNotes", ""))
+        trouser_notes = _to_str(payload.get("trouserNotes", ""))
+        jacket_tailor = _to_str(payload.get("jacketTailor", "")).strip()
+        trouser_tailor = _to_str(payload.get("trouserTailor", "")).strip()
+        shirt_tailor = _to_str(payload.get("shirtTailor", "")).strip()
+        delivery_date = _to_str(payload.get("deliveryDate", "")).strip()
+        raw_meas = payload.get("measurements") or {}
+        if not isinstance(raw_meas, dict):
+            raise ValidationError("بيانات المقاسات غير صالحة.")
+        measurements = {k: _to_str(raw_meas.get(k, "")).strip() for k in MEASUREMENT_KEYS}
+
+        with self._lock:
+            snapshot = copy.deepcopy(self._data)
+            now_iso = datetime.utcnow().isoformat() + "Z"
+            target = self._find_customer(customer_id)
+            target["name"] = name
+            target["phone"] = phone
+            target["notes"] = notes
+            target["jacketNotes"] = jacket_notes
+            target["trouserNotes"] = trouser_notes
+            target["jacketTailor"] = jacket_tailor
+            target["trouserTailor"] = trouser_tailor
+            target["shirtTailor"] = shirt_tailor
+            target["deliveryDate"] = delivery_date
+            target["measurements"] = measurements
+            target["updatedAt"] = now_iso
+            self._touch_sync_meta(now_iso)
+            try:
+                self._write_to_disk(self._data)
+            except Exception:
+                self._data = snapshot
+                raise
+            return copy.deepcopy(target)
+
+    def delete_customer(self, customer_id: int) -> None:
+        with self._lock:
+            snapshot = copy.deepcopy(self._data)
+            before = len(self._data["customers"])
+            self._data["customers"] = [
+                c for c in self._data["customers"] if c["id"] != customer_id
+            ]
+            if len(self._data["customers"]) == before:
+                raise ValidationError("العميل غير موجود.")
+            now_iso = datetime.utcnow().isoformat() + "Z"
+            meta = self._touch_sync_meta(now_iso)
+            meta["deletedCustomers"][str(customer_id)] = now_iso
+            try:
+                self._write_to_disk(self._data)
+            except Exception:
+                self._data = snapshot
+                raise
+
+    def add_transaction(self, customer_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        tx_data = self._validate_tx_payload(payload)
+        with self._lock:
+            snapshot = copy.deepcopy(self._data)
+            customer = self._find_customer(customer_id)
+            now_iso = datetime.utcnow().isoformat() + "Z"
+            tx = {"id": self._next_id(), **tx_data, "updatedAt": now_iso}
+            customer["transactions"].append(tx)
+            customer["updatedAt"] = now_iso
+            self._touch_sync_meta(now_iso)
+            try:
+                self._write_to_disk(self._data)
+            except Exception:
+                self._data = snapshot
+                raise
+            return copy.deepcopy(tx)
+
+    def update_transaction(self, tx_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        tx_data = self._validate_tx_payload(payload)
+        with self._lock:
+            snapshot = copy.deepcopy(self._data)
+            now_iso = datetime.utcnow().isoformat() + "Z"
+            for customer in self._data["customers"]:
+                for idx, tx in enumerate(customer["transactions"]):
+                    if tx["id"] == tx_id:
+                        updated = {"id": tx_id, **tx_data, "updatedAt": now_iso}
+                        customer["transactions"][idx] = updated
+                        customer["updatedAt"] = now_iso
+                        self._touch_sync_meta(now_iso)
+                        try:
+                            self._write_to_disk(self._data)
+                        except Exception:
+                            self._data = snapshot
+                            raise
+                        return copy.deepcopy(updated)
+            raise ValidationError("المعاملة غير موجودة.")
+
+    def delete_transaction(self, tx_id: int) -> None:
+        with self._lock:
+            snapshot = copy.deepcopy(self._data)
+            for customer in self._data["customers"]:
+                before = len(customer["transactions"])
+                customer["transactions"] = [
+                    tx for tx in customer["transactions"] if tx["id"] != tx_id
+                ]
+                if len(customer["transactions"]) < before:
+                    now_iso = datetime.utcnow().isoformat() + "Z"
+                    customer["updatedAt"] = now_iso
+                    meta = self._touch_sync_meta(now_iso)
+                    meta["deletedTransactions"][str(tx_id)] = now_iso
+                    try:
+                        self._write_to_disk(self._data)
+                    except Exception:
+                        self._data = snapshot
+                        raise
+                    return
+            raise ValidationError("المعاملة غير موجودة.")
+
+    def replace_all(self, raw_data: Any) -> dict[str, Any]:
+        """التحقق من ملف مستورد واستبدال البيانات الحالية فقط بعد نجاح التحقق."""
+        validated = validate_and_normalize_data(raw_data)
+        with self._lock:
+            snapshot = copy.deepcopy(self._data)
+            self._data = validated
+            try:
+                self._write_to_disk(self._data)
+            except Exception:
+                self._data = snapshot
+                raise
+            return copy.deepcopy(self._data)
+
+    def _touch_sync_meta(self, now_iso: str) -> dict[str, Any]:
+        meta = self._data.setdefault(
+            "syncMeta",
+            {"updatedAt": now_iso, "deletedCustomers": {}, "deletedTransactions": {}},
+        )
+        meta["updatedAt"] = now_iso
+        meta.setdefault("deletedCustomers", {})
+        meta.setdefault("deletedTransactions", {})
+        return meta
+
+    def merge_with_remote(self, raw_remote: Any) -> tuple[dict[str, Any], bool]:
+        """دمج البيانات المحلية مع بيانات Google Drive وإرجاع (البيانات المدمجة، هل تغيرت محلياً)."""
+        remote = validate_and_normalize_data(raw_remote)
+        with self._lock:
+            local = copy.deepcopy(self._data)
+            merged = merge_databases(local, remote)
+            changed = json.dumps(merged, sort_keys=True, ensure_ascii=False) != json.dumps(
+                local, sort_keys=True, ensure_ascii=False
+            )
+            if changed:
+                snapshot = copy.deepcopy(self._data)
+                self._data = merged
+                try:
+                    self._write_to_disk(self._data)
+                except Exception:
+                    self._data = snapshot
+                    raise
+            return copy.deepcopy(self._data), changed
+
+    def export_json_bytes(self) -> tuple[str, bytes]:
+        with self._lock:
+            stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            filename = f"almostafa-backup-{stamp}.json"
+            payload = json.dumps(self._data, ensure_ascii=False, indent=2).encode("utf-8")
+            return filename, payload
+
+    def _find_customer(self, customer_id: int) -> dict[str, Any]:
+        for customer in self._data["customers"]:
+            if customer["id"] == customer_id:
+                return customer
+        raise ValidationError("العميل غير موجود.")
+
+    @staticmethod
+    def _validate_tx_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValidationError("بيانات المعاملة غير صالحة.")
+        tx_date = _to_str(payload.get("date", date.today().isoformat())).strip() or date.today().isoformat()
+        item = _to_str(payload.get("item", "")).strip()
+        if item not in ALLOWED_ORDER_TYPES:
+            raise ValidationError("نوع الطلب غير صالح.")
+        fabric = _to_str(payload.get("fabric", "")).strip()
+        meters = _to_str(payload.get("meters", "")).strip()
+        total = _to_number(payload.get("total", 0), "الإجمالي")
+        paid = _to_number(payload.get("paid", 0), "المدفوع")
+        note = _to_str(payload.get("note", ""))
+        return {
+            "date": tx_date,
+            "item": item,
+            "fabric": fabric,
+            "meters": meters,
+            "total": total,
+            "paid": paid,
+            "note": note,
+        }
+
+
+def _rec_ts(record: dict[str, Any], fallback_key: str) -> str:
+    return str(record.get("updatedAt") or record.get(fallback_key) or "")
+
+
+def merge_databases(local: dict[str, Any], remote: dict[str, Any]) -> dict[str, Any]:
+    """دمج قاعدتي بيانات (الويندوز والأندرويد) بحيث يفوز التعديل الأحدث وتُحترم عمليات الحذف."""
+    l_meta = local.get("syncMeta") or {}
+    r_meta = remote.get("syncMeta") or {}
+
+    del_custs: dict[str, str] = {}
+    for src in (l_meta.get("deletedCustomers") or {}, r_meta.get("deletedCustomers") or {}):
+        for k, ts in src.items():
+            if k not in del_custs or str(ts) > del_custs[k]:
+                del_custs[k] = str(ts)
+
+    del_txs: dict[str, str] = {}
+    for src in (l_meta.get("deletedTransactions") or {}, r_meta.get("deletedTransactions") or {}):
+        for k, ts in src.items():
+            if k not in del_txs or str(ts) > del_txs[k]:
+                del_txs[k] = str(ts)
+
+    local_map = {c["id"]: c for c in local.get("customers", [])}
+    remote_map = {c["id"]: c for c in remote.get("customers", [])}
+    all_cids = sorted(set(local_map.keys()) | set(remote_map.keys()))
+
+    merged_customers: list[dict[str, Any]] = []
+    max_id = 0
+
+    for cid in all_cids:
+        max_id = max(max_id, cid)
+        lc = local_map.get(cid)
+        rc = remote_map.get(cid)
+        del_ts = del_custs.get(str(cid), "")
+
+        candidates = [c for c in (lc, rc) if c is not None]
+        newest = max(candidates, key=lambda c: _rec_ts(c, "createdAt"))
+        if del_ts and del_ts >= _rec_ts(newest, "createdAt"):
+            continue
+
+        tx_map: dict[int, dict[str, Any]] = {}
+        for c in candidates:
+            for tx in c.get("transactions", []):
+                tid = tx["id"]
+                max_id = max(max_id, tid)
+                if tid not in tx_map or _rec_ts(tx, "date") > _rec_ts(tx_map[tid], "date"):
+                    tx_map[tid] = copy.deepcopy(tx)
+
+        merged_txs = []
+        for tid in sorted(tx_map.keys()):
+            tx = tx_map[tid]
+            tx_del_ts = del_txs.get(str(tid), "")
+            if tx_del_ts and tx_del_ts >= _rec_ts(tx, "date"):
+                continue
+            merged_txs.append(tx)
+
+        merged_c = copy.deepcopy(newest)
+        merged_c["transactions"] = merged_txs
+        merged_customers.append(merged_c)
+
+    seq = max(int(local.get("seq", 1)), int(remote.get("seq", 1)), max_id + 1)
+    updated_at = max(
+        str(l_meta.get("updatedAt") or ""),
+        str(r_meta.get("updatedAt") or ""),
+        datetime.utcnow().isoformat() + "Z",
+    )
+    return {
+        "customers": merged_customers,
+        "seq": seq,
+        "syncMeta": {
+            "updatedAt": updated_at,
+            "deletedCustomers": del_custs,
+            "deletedTransactions": del_txs,
+        },
+    }
