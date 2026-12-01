@@ -83,9 +83,7 @@ function nowIso() {
 }
 
 function nextId() {
-  const id = state.db.seq || 1;
-  state.db.seq = id + 1;
-  return id;
+  return DB.newRecordId(state.db);
 }
 
 function touchSyncMeta(ts) {

@@ -7,7 +7,9 @@ from __future__ import annotations
 import copy
 import json
 import os
+import secrets
 import threading
+import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -36,6 +38,27 @@ class StorageError(Exception):
 
 class ValidationError(Exception):
     """خطأ في التحقق من صحة البيانات أو ملف الاستيراد."""
+
+
+def new_record_id(seq: int, lane: int, now_ms: int | None = None) -> int:
+    """
+    رقم جديد لعميل أو معاملة، فريد على كل الأجهزة حتى لو اتعمل والجهاز أوفلاين.
+
+    الرقم = الوقت بالمللي ثانية × ١٠٠٠ + "حارة" الجهاز (رقم عشوائي من ٠ لـ ٩٩٩ بيتختار مرة
+    كل ما البرنامج يفتح). كل أرقام الجهاز بتنتهي بنفس الحارة، فجهازين بحارتين مختلفتين
+    عمرهم ما يدوا نفس الرقم، حتى لو اشتغلوا في نفس المللي ثانية.
+    على نفس الجهاز الرقم دايماً أكبر من اللي قبله (عن طريق seq)، فالترتيب بيفضل زي ما هو،
+    والأرقام القديمة الصغيرة بتفضل زي ما هي.
+    أكبر رقم ممكن أقل من الحد الآمن للأرقام في جافاسكريبت لحد سنة ٢٢٥٠ تقريباً.
+    """
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    candidate = int(now_ms) * 1000 + lane
+    seq = int(seq)
+    if candidate < seq:
+        # أول رقم أكبر من أو يساوي seq وبينتهي بحارة الجهاز
+        candidate = seq + ((lane - seq) % 1000)
+    return candidate
 
 
 def empty_database() -> dict[str, Any]:
@@ -199,6 +222,8 @@ class LocalDataStore:
         self.data_file = self.data_dir / "customers_data.json"
         self.backup_file = self.data_dir / "customers_data.bak.json"
         self._lock = threading.RLock()
+        # حارة الجهاز للأرقام الجديدة: بتتختار عشوائي كل ما البرنامج يفتح (شوف new_record_id)
+        self._id_lane = secrets.randbelow(1000)
         self._data: dict[str, Any] = empty_database()
         self._ensure_loaded()
 
@@ -249,7 +274,7 @@ class LocalDataStore:
             return copy.deepcopy(self._data)
 
     def _next_id(self) -> int:
-        nid = self._data["seq"]
+        nid = new_record_id(self._data["seq"], self._id_lane)
         self._data["seq"] = nid + 1
         return nid
 

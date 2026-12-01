@@ -27,6 +27,35 @@ const MEASUREMENT_KEYS = [
 
 const ALLOWED_ORDER_TYPES = ["بدلة", "قميص", "بنطلون", "جاكيت", "بليزر", "أخرى"];
 
+/**
+ * رقم جديد لعميل أو معاملة، فريد على كل الأجهزة حتى لو اتعمل والجهاز أوفلاين (نفس طريقة نسخة الويندوز).
+ * الرقم = الوقت بالمللي ثانية × ١٠٠٠ + "حارة" الجهاز (رقم عشوائي من ٠ لـ ٩٩٩ بيتختار مرة كل ما التطبيق يفتح).
+ * كل أرقام الجهاز بتنتهي بنفس الحارة، فجهازين بحارتين مختلفتين عمرهم ما يدوا نفس الرقم.
+ * على نفس الجهاز الرقم دايماً أكبر من اللي قبله، والأرقام القديمة الصغيرة بتفضل زي ما هي.
+ * بيفضل أقل من Number.MAX_SAFE_INTEGER لحد سنة ٢٢٥٠ تقريباً.
+ */
+function randomBelow1000() {
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] % 1000;
+  }
+  return Math.floor(Math.random() * 1000);
+}
+
+const SESSION_ID_LANE = randomBelow1000();
+
+function newRecordId(db, nowMs = Date.now(), lane = SESSION_ID_LANE) {
+  const seq = Number(db.seq) || 1;
+  let id = Math.floor(nowMs) * 1000 + lane;
+  if (id < seq) {
+    // أول رقم أكبر من أو يساوي seq وبينتهي بحارة الجهاز
+    id = seq + ((((lane - seq) % 1000) + 1000) % 1000);
+  }
+  db.seq = id + 1;
+  return id;
+}
+
 function emptyDatabase() {
   return {
     customers: [],
@@ -343,6 +372,7 @@ window.AlMostafaDB = {
   MEASUREMENT_KEYS,
   ALLOWED_ORDER_TYPES,
   emptyDatabase,
+  newRecordId,
   validateAndNormalizeData,
   mergeDatabases,
   loadDatabase,
