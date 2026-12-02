@@ -32,6 +32,12 @@ class SharedFilesTests(unittest.TestCase):
             android = (ROOT / "android-addition" / "www" / name).read_bytes()
             self.assertEqual(web, android, f"{name} لازم يبقى نفسه في web و android-addition/www")
 
+    def test_bridge_script_is_plain_ascii(self) -> None:
+        # Windows PowerShell 5.1 reads a script without a byte-order mark in the old Windows code page:
+        # any Arabic letter inside it breaks the script ("Unexpected token").
+        raw = (ROOT / "cloud_bridge.ps1").read_bytes()
+        self.assertTrue(all(b < 128 for b in raw), "cloud_bridge.ps1 لازم يبقى حروف إنجليزي بس")
+
     def test_statements_only_touch_the_inbox_and_the_app_views(self) -> None:
         sql = json.loads((ROOT / "web" / "cloud_sql.json").read_text(encoding="utf-8"))
         self.assertEqual(set(k for k in sql if not k.startswith("_")), {"ping", "send", "results", "orders", "fabrics", "customers"})
