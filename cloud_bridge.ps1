@@ -64,7 +64,7 @@ function Unprotect-Secret([string]$s) {
   if ($s.StartsWith('plain:') -and [System.Environment]::OSVersion.Platform -ne 'Win32NT') {
     return [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s.Substring(6)))
   }
-  throw 'كلمة السر المحفوظة مش مقروءة على الجهاز ده. اكتبها تاني من شاشة الاتصال.'
+  throw 'E_SECRET_UNREADABLE'
 }
 
 function Add-Param($cmd, [string]$name, $value) {
@@ -87,7 +87,7 @@ try {
     [Console]::Out.Write((Write-Json @{ ok = $true; protected = (Protect-Secret ([string]$req.password)) }))
     exit 0
   }
-  if ($req.action -ne 'run') { throw 'طلب غير معروف' }
+  if ($req.action -ne 'run') { throw 'E_UNKNOWN_ACTION' }
 
   $b = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
   $b['Data Source'] = [string]$req.server

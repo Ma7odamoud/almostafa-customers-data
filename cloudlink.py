@@ -25,6 +25,24 @@ STATE_NAME = "cloud_state.json"
 MAX_STATE_BYTES = 8 * 1024 * 1024
 
 
+def friendly_error(msg: str) -> str:
+    """رسايل cloud_bridge.ps1 بالإنجليزي (الملف لازم يفضل حروف إنجليزي بس عشان ويندوز يقراه صح) بالعربي."""
+    low = msg.lower()
+    if "E_SECRET_UNREADABLE" in msg:
+        return "كلمة السر المحفوظة مش مقروءة على الجهاز ده. اكتبها تاني من شاشة الاتصال."
+    if "E_UNKNOWN_ACTION" in msg:
+        return "طلب غير معروف."
+    if "login failed" in low:
+        return "اسم المستخدم أو كلمة السر غلط."
+    if "cannot open database" in low:
+        return "اسم القاعدة غلط، أو المستخدم ده مالوش صلاحية عليها."
+    if "network-related" in low or "server was not found" in low or "timeout" in low or "could not open a connection" in low:
+        return "مفيش اتصال بالسيرفر دلوقتي. اتأكد من النت ومن عنوان السيرفر، وهيتبعت لوحده أول ما يرجع."
+    if "certificate" in low:
+        return "شهادة الأمان بتاعة السيرفر مش موثوقة على الجهاز ده."
+    return "حصلت مشكلة في الاتصال بالسيستم: " + (msg[:250] if msg else "سبب غير معروف")
+
+
 class CloudLinkError(Exception):
     """خطأ في الاتصال بقاعدة البيانات في السحابة."""
 
@@ -165,7 +183,7 @@ class CloudLink:
             err = proc.stderr.decode("utf-8", errors="replace").strip()
             raise CloudLinkError(f"رد غير مفهوم من PowerShell: {(err or out)[:300]}") from exc
         if not answer.get("ok"):
-            raise CloudLinkError(str(answer.get("error") or "تعذر الاتصال بالسيستم."))
+            raise CloudLinkError(friendly_error(str(answer.get("error") or "")))
         return answer
 
     # ------------------------------------------------------------ the app's sync state (outbox, fabrics, marks)
