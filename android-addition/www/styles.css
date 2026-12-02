@@ -776,3 +776,6 @@ body {
     white-space: pre-wrap;
   }
 }
+
+/* the customer form sticks its save bar to the bottom of the modal body */
+.modal-body { --cf-pad: 10px; }

@@ -9,6 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/custform.css" />
 </head>
 <body>
   <div id="app-shell">
@@ -25,9 +26,14 @@
         <button class="nav-btn active" data-tab="customers">العملاء</button>
         <button class="nav-btn" data-tab="transactions">سجل المعاملات العام</button>
         <button class="nav-btn" data-tab="backup">النسخ الاحتياطي</button>
+        <button class="nav-btn" data-tab="system">الاتصال بالسيستم</button>
       </nav>
 
       <div class="topbar-actions">
+        <button id="system-pill" class="autosave-pill system-pill hidden" title="الربط مع سيستم المحل" data-tab-jump="system">
+          <span class="dot"></span>
+          <span id="system-pill-text">السيستم</span>
+        </button>
         <button id="btn-sync-now" class="btn btn-gold btn-sm hidden" title="مزامنة مع الموبايل عبر Google Drive">↻ مزامنة</button>
         <span id="autosave-pill" class="autosave-pill" title="الحفظ التلقائي على القرص الصلب">
           <span class="dot"></span>
@@ -119,7 +125,7 @@
               <div class="section-block">
                 <div class="section-header-row">
                   <h3 class="section-title">سجل المعاملات</h3>
-                  <button id="btn-add-tx" class="btn btn-gold btn-sm">+ إضافة معاملة</button>
+                  <button id="btn-add-tx" class="btn btn-gold btn-sm">+ طلب جديد</button>
                 </div>
                 <div class="table-wrap">
                   <table class="data-table">
@@ -133,6 +139,7 @@
                         <th>المدفوع</th>
                         <th>المتبقي</th>
                         <th>ملاحظة</th>
+                        <th>في السيستم</th>
                         <th>إجراءات</th>
                       </tr>
                     </thead>
@@ -268,6 +275,42 @@
           </div>
         </div>
       </section>
+
+      <!-- تبويب الاتصال بالسيستم -->
+      <section id="tab-system" class="tab-panel">
+        <div class="backup-grid">
+          <div class="card">
+            <h2>الاتصال بسيستم المحل</h2>
+            <p class="muted-text">
+              البرنامج بيتصل بقاعدة بيانات السيستم في السحابة مباشرة: بيجيب الأقمشة والعملاء، وبيبعت العملاء والطلبات الجديدة.
+              لو النت فاصل، كل حاجة بتستنى وتتبعت لوحدها أول ما النت يرجع.
+            </p>
+            <p class="muted-text">
+              انقل البيانات دي من شاشة «الاتصال بالسحابة» في السيستم على كمبيوتر المحل. كلمة السر بتتحفظ متشفّرة على الجهاز ده بس.
+            </p>
+            <form id="form-system" class="cf-form" novalidate>
+              <div class="cf-grid cf-grid-2">
+                <div class="cf-field"><label for="sys-server">عنوان السيرفر <span class="cf-req">*</span></label><input type="text" id="sys-server" dir="ltr" autocomplete="off" /></div>
+                <div class="cf-field"><label for="sys-database">اسم القاعدة <span class="cf-req">*</span></label><input type="text" id="sys-database" dir="ltr" autocomplete="off" /></div>
+                <div class="cf-field"><label for="sys-user">اسم المستخدم <span class="cf-req">*</span></label><input type="text" id="sys-user" dir="ltr" autocomplete="off" /></div>
+                <div class="cf-field"><label for="sys-password">كلمة السر <span class="cf-req">*</span></label><input type="password" id="sys-password" dir="ltr" autocomplete="new-password" /><p id="sys-password-hint" class="cf-hint hidden">كلمة السر محفوظة. سيبها فاضية لو مش عايز تغيّرها.</p></div>
+                <div class="cf-field"><label for="sys-device">اسم الجهاز ده</label><input type="text" id="sys-device" maxlength="60" placeholder="مثلاً: كمبيوتر المحل" /></div>
+              </div>
+              <div class="cf-error-summary hidden" id="sys-error" role="alert"></div>
+              <div class="btn-row">
+                <button type="submit" class="btn btn-gold" id="btn-sys-save">حفظ واختبار الاتصال</button>
+                <button type="button" class="btn btn-navy-outline" id="btn-sys-sync">مزامنة دلوقتي</button>
+                <button type="button" class="btn btn-danger-outline" id="btn-sys-forget">مسح بيانات الاتصال</button>
+              </div>
+            </form>
+          </div>
+          <div class="card">
+            <h2>حالة الربط</h2>
+            <div id="sys-status" class="sys-status"></div>
+            <div id="sys-rejected" class="sys-rejected"></div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -278,141 +321,18 @@
         <h3 id="modal-customer-title">إضافة عميل جديد</h3>
         <button class="modal-close" data-close="modal-customer">×</button>
       </div>
-      <form id="form-customer" class="modal-body">
-        <input type="hidden" id="cust-id" />
-        <div class="form-grid-2">
-          <div class="form-group">
-            <label for="cust-name">الاسم <span class="req">*</span></label>
-            <input type="text" id="cust-name" required placeholder="مثال: أحمد محمود" />
-          </div>
-          <div class="form-group">
-            <label for="cust-phone">رقم الهاتف</label>
-            <div class="phone-input-row" dir="ltr">
-              <input type="text" id="cust-country-code" class="country-code-input" value="+20" placeholder="+20" />
-              <input type="text" id="cust-phone" placeholder="1000000000" />
-            </div>
-          </div>
-        </div>
+      <div id="customer-form-host" class="modal-body"></div>
+    </div>
+  </div>
 
-        <h4 class="sub-heading">مقاسات الجاكيت</h4>
-        <div class="form-grid-3">
-          <div class="form-group">
-            <label for="m-chest">الصدر</label>
-            <input type="text" id="m-chest" />
-          </div>
-          <div class="form-group">
-            <label for="m-belly">بطن</label>
-            <input type="text" id="m-belly" />
-          </div>
-          <div class="form-group">
-            <label for="m-shoulder">كتف</label>
-            <input type="text" id="m-shoulder" />
-          </div>
-          <div class="form-group">
-            <label for="m-sleeve">كم</label>
-            <input type="text" id="m-sleeve" />
-          </div>
-          <div class="form-group">
-            <label for="m-jacketLen">طول</label>
-            <input type="text" id="m-jacketLen" />
-          </div>
-          <div class="form-group">
-            <label for="m-neck">ياقة</label>
-            <input type="text" id="m-neck" />
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="cust-jacket-notes">ملاحظات الجاكيت</label>
-          <textarea id="cust-jacket-notes" rows="2" placeholder="ملاحظات خاصة بالجاكيت..."></textarea>
-        </div>
-
-        <h4 class="sub-heading">مقاسات البنطلون</h4>
-        <div class="form-grid-3">
-          <div class="form-group">
-            <label for="m-waist">وسط</label>
-            <input type="text" id="m-waist" />
-          </div>
-          <div class="form-group">
-            <label for="m-seat">هنش</label>
-            <input type="text" id="m-seat" />
-          </div>
-          <div class="form-group">
-            <label for="m-thigh">فخد</label>
-            <input type="text" id="m-thigh" />
-          </div>
-          <div class="form-group">
-            <label for="m-trouserLen">طول</label>
-            <input type="text" id="m-trouserLen" />
-          </div>
-          <div class="form-group">
-            <label for="m-leg">رجل</label>
-            <input type="text" id="m-leg" />
-          </div>
-          <div class="form-group">
-            <label for="m-fly">بتلته</label>
-            <input type="text" id="m-fly" />
-          </div>
-        </div>
-        <div class="form-group">
-          <label for="cust-trouser-notes">ملاحظات البنطلون</label>
-          <textarea id="cust-trouser-notes" rows="2" placeholder="ملاحظات خاصة بالبنطلون..."></textarea>
-        </div>
-
-        <h4 class="sub-heading">الترزية وموعد التسليم</h4>
-        <div class="form-grid-2">
-          <div class="form-group">
-            <label for="cust-jacket-tailor">اسم ترزي الجاكيت</label>
-            <input type="text" id="cust-jacket-tailor" placeholder="اسم ترزي الجاكيت..." />
-          </div>
-          <div class="form-group">
-            <label for="cust-trouser-tailor">اسم ترزي البنطلون</label>
-            <input type="text" id="cust-trouser-tailor" placeholder="اسم ترزي البنطلون..." />
-          </div>
-          <div class="form-group">
-            <label for="cust-shirt-tailor">اسم ترزي القميص</label>
-            <input type="text" id="cust-shirt-tailor" placeholder="اسم ترزي القميص..." />
-          </div>
-          <div class="form-group">
-            <label for="cust-delivery-date">معاد تسليم البدلة</label>
-            <input type="date" id="cust-delivery-date" />
-          </div>
-        </div>
-
-        <div id="cust-initial-payment-section">
-          <h4 class="sub-heading">القماش والحساب</h4>
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label for="cust-fabric">القماش</label>
-              <input type="text" id="cust-fabric" placeholder="مثال: صوف إنجليزي" />
-            </div>
-            <div class="form-group">
-              <label for="cust-meters">الأمتار (اختياري)</label>
-              <input type="text" id="cust-meters" placeholder="مثال: 3.5" />
-            </div>
-          </div>
-          <div class="form-grid-3">
-            <div class="form-group">
-              <label for="cust-price">السعر</label>
-              <input type="number" id="cust-price" min="0" step="0.01" value="0" />
-            </div>
-            <div class="form-group">
-              <label for="cust-paid">دفع كام</label>
-              <input type="number" id="cust-paid" min="0" step="0.01" value="0" />
-            </div>
-            <div class="form-group">
-              <label for="cust-remaining">باقي عليه كام</label>
-              <input type="text" id="cust-remaining" readonly value="0" class="readonly-input" />
-            </div>
-          </div>
-        </div>
-
-        <div class="form-footer-spacer"></div>
-
-        <div class="modal-footer">
-          <button type="submit" class="btn btn-gold">حفظ</button>
-          <button type="button" class="btn btn-ghost" data-close="modal-customer">إلغاء</button>
-        </div>
-      </form>
+  <!-- نافذة طلب جديد لعميل موجود (كذا قطعة) -->
+  <div id="modal-order" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3>طلب جديد</h3>
+        <button class="modal-close" data-close="modal-order">×</button>
+      </div>
+      <div id="order-form-host" class="modal-body"></div>
     </div>
   </div>
 
@@ -434,14 +354,15 @@
           </div>
           <div class="form-group">
             <label for="tx-item">نوع الطلب <span class="req">*</span></label>
-            <select id="tx-item" required>
-              <option value="بدلة">بدلة</option>
-              <option value="قميص">قميص</option>
-              <option value="بنطلون">بنطلون</option>
-              <option value="جاكيت">جاكيت</option>
-              <option value="بليزر">بليزر</option>
-              <option value="أخرى">أخرى</option>
-            </select>
+            <input type="text" id="tx-item" list="tx-item-types" maxlength="60" required placeholder="بدلة، جلابية، بنطلون..." />
+            <datalist id="tx-item-types">
+              <option value="بدلة"></option>
+              <option value="جلابية"></option>
+              <option value="بنطلون"></option>
+              <option value="جاكيت"></option>
+              <option value="قميص"></option>
+              <option value="بليزر"></option>
+            </datalist>
           </div>
           <div class="form-group">
             <label for="tx-fabric">القماش</label>
@@ -450,6 +371,10 @@
           <div class="form-group">
             <label for="tx-meters">الأمتار (اختياري)</label>
             <input type="text" id="tx-meters" placeholder="مثال: 3.5" />
+          </div>
+          <div class="form-group">
+            <label for="tx-fee">تكلفة الترزي</label>
+            <input type="number" id="tx-fee" min="0" step="0.01" value="0" />
           </div>
           <div class="form-group">
             <label for="tx-total">الإجمالي <span class="req">*</span></label>
@@ -470,6 +395,8 @@
           <label for="tx-note">ملاحظة</label>
           <input type="text" id="tx-note" placeholder="ملاحظة عن الطلب..." />
         </div>
+
+        <p id="tx-system-note" class="notice-box hidden"></p>
 
         <div class="modal-footer">
           <button type="submit" class="btn btn-gold">حفظ المعاملة</button>
@@ -549,6 +476,8 @@
     </div>
   </section>
 
+  <script src="/cloudsync.js"></script>
+  <script src="/custform.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
