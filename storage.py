@@ -7,7 +7,9 @@ from __future__ import annotations
 import copy
 import json
 import os
+import secrets
 import threading
+import time
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,9 @@ MEASUREMENT_KEYS = (
     "fly",
 )
 
+# أرقام العملاء اللي جايين من السيستم بتبدأ من هنا (نفس الرقم على كل الأجهزة)، ومبتدخلش في حساب seq
+SYSTEM_ID_BASE = 8_000_000_000_000_000
+
 ALLOWED_ORDER_TYPES = ("بدلة", "قميص", "بنطلون", "جاكيت", "بليزر", "أخرى")
 
 
@@ -36,6 +41,27 @@ class StorageError(Exception):
 
 class ValidationError(Exception):
     """خطأ في التحقق من صحة البيانات أو ملف الاستيراد."""
+
+
+def new_record_id(seq: int, lane: int, now_ms: int | None = None) -> int:
+    """
+    رقم جديد لعميل أو معاملة، فريد على كل الأجهزة حتى لو اتعمل والجهاز أوفلاين.
+
+    الرقم = الوقت بالمللي ثانية × ١٠٠٠ + "حارة" الجهاز (رقم عشوائي من ٠ لـ ٩٩٩ بيتختار مرة
+    كل ما البرنامج يفتح). كل أرقام الجهاز بتنتهي بنفس الحارة، فجهازين بحارتين مختلفتين
+    عمرهم ما يدوا نفس الرقم، حتى لو اشتغلوا في نفس المللي ثانية.
+    على نفس الجهاز الرقم دايماً أكبر من اللي قبله (عن طريق seq)، فالترتيب بيفضل زي ما هو،
+    والأرقام القديمة الصغيرة بتفضل زي ما هي.
+    أكبر رقم ممكن أقل من الحد الآمن للأرقام في جافاسكريبت لحد سنة ٢٢٥٠ تقريباً.
+    """
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    candidate = int(now_ms) * 1000 + lane
+    seq = int(seq)
+    if candidate < seq:
+        # أول رقم أكبر من أو يساوي seq وبينتهي بحارة الجهاز
+        candidate = seq + ((lane - seq) % 1000)
+    return candidate
 
 
 def empty_database() -> dict[str, Any]:
@@ -66,6 +92,42 @@ def _to_number(value: Any, field_name: str) -> float:
     if num < 0:
         raise ValidationError(f"الحقل «{field_name}» لا يمكن أن يكون سالباً.")
     return round(num, 2)
+
+
+def _system_link_fields(cust: dict[str, Any]) -> dict[str, Any]:
+    """ربط العميل بعميل السيستم (رقمه ومعرّفه العالمي)، لو موجود."""
+    out: dict[str, Any] = {}
+    sys_id = cust.get("sysId")
+    if isinstance(sys_id, int) and not isinstance(sys_id, bool) and sys_id > 0:
+        out["sysId"] = sys_id
+    sys_uid = _to_str(cust.get("sysUid", "")).strip().lower()
+    if sys_uid and len(sys_uid) <= 40:
+        out["sysUid"] = sys_uid
+    return out
+
+
+def _order_link_fields(tx: dict[str, Any]) -> dict[str, Any]:
+    """بيانات القطعة اللي بتربطها بطلب السيستم: رقم الزيارة، القماش من المخزن، تكلفة الترزي."""
+    out: dict[str, Any] = {}
+    visit = _to_str(tx.get("visitId", "")).strip().lower()
+    if visit and len(visit) <= 40:
+        out["visitId"] = visit
+    fabric_id = tx.get("fabricId")
+    if isinstance(fabric_id, int) and not isinstance(fabric_id, bool) and fabric_id > 0:
+        out["fabricId"] = fabric_id
+    source = _to_str(tx.get("fabricSource", "")).strip().upper()
+    if source in ("STORE", "CUSTOMER"):
+        out["fabricSource"] = source
+    fee = tx.get("tailorFee")
+    if fee not in (None, ""):
+        out["tailorFee"] = _to_number(fee, "تكلفة الترزي")
+    return out
+
+
+def _clean_item(value: Any) -> str:
+    """نوع القطعة: من القايمة أو أي نوع تاني بيكتبه المستخدم."""
+    item = _to_str(value).strip()[:60]
+    return item or "أخرى"
 
 
 def validate_and_normalize_data(raw: Any) -> dict[str, Any]:
@@ -104,7 +166,8 @@ def validate_and_normalize_data(raw: Any) -> dict[str, Any]:
         if cid in seen_customer_ids:
             raise ValidationError(f"يوجد تكرار في معرّف العميل ({cid}).")
         seen_customer_ids.add(cid)
-        max_id = max(max_id, cid)
+        if cid < SYSTEM_ID_BASE:
+            max_id = max(max_id, cid)
 
         name = _to_str(cust.get("name")).strip()
         if not name:
@@ -137,7 +200,7 @@ def validate_and_normalize_data(raw: Any) -> dict[str, Any]:
             max_id = max(max_id, tid)
 
             tx_date = _to_str(tx.get("date", date.today().isoformat())).strip() or date.today().isoformat()
-            item = _to_str(tx.get("item", "أخرى")).strip() or "أخرى"
+            item = _clean_item(tx.get("item", "أخرى"))
             fabric = _to_str(tx.get("fabric", "")).strip()
             meters = _to_str(tx.get("meters", "")).strip()
             total = _to_number(tx.get("total", 0), "الإجمالي")
@@ -155,6 +218,7 @@ def validate_and_normalize_data(raw: Any) -> dict[str, Any]:
                     "paid": paid,
                     "note": note,
                     "updatedAt": _to_str(tx.get("updatedAt", "")) or None,
+                    **_order_link_fields(tx),
                 }
             )
             if normalized_txs[-1]["updatedAt"] is None:
@@ -174,6 +238,7 @@ def validate_and_normalize_data(raw: Any) -> dict[str, Any]:
             "createdAt": created_at,
             "measurements": measurements,
             "transactions": normalized_txs,
+            **_system_link_fields(cust),
         }
         if cust.get("updatedAt"):
             cust_obj["updatedAt"] = _to_str(cust.get("updatedAt"))
@@ -199,6 +264,8 @@ class LocalDataStore:
         self.data_file = self.data_dir / "customers_data.json"
         self.backup_file = self.data_dir / "customers_data.bak.json"
         self._lock = threading.RLock()
+        # حارة الجهاز للأرقام الجديدة: بتتختار عشوائي كل ما البرنامج يفتح (شوف new_record_id)
+        self._id_lane = secrets.randbelow(1000)
         self._data: dict[str, Any] = empty_database()
         self._ensure_loaded()
 
@@ -249,7 +316,7 @@ class LocalDataStore:
             return copy.deepcopy(self._data)
 
     def _next_id(self) -> int:
-        nid = self._data["seq"]
+        nid = new_record_id(self._data["seq"], self._id_lane)
         self._data["seq"] = nid + 1
         return nid
 
@@ -416,6 +483,60 @@ class LocalDataStore:
                     return
             raise ValidationError("المعاملة غير موجودة.")
 
+    def upsert_from_system(self, customers: Any) -> list[dict[str, Any]]:
+        """
+        عملاء جايين من السيستم (أو اتربطوا بيه): عميل موجود بنفس الرقم بتتحدث بياناته من غير ما معاملاته
+        تتلمس، وعميل جديد بيتضاف بالرقم اللي جاي (نفس الرقم على كل الأجهزة).
+        """
+        if not isinstance(customers, list) or len(customers) > 5000:
+            raise ValidationError("بيانات العملاء غير صالحة.")
+        with self._lock:
+            snapshot = copy.deepcopy(self._data)
+            now_iso = datetime.utcnow().isoformat() + "Z"
+            out: list[dict[str, Any]] = []
+            by_id = {c["id"]: c for c in self._data["customers"]}
+            for raw in customers:
+                if not isinstance(raw, dict):
+                    raise ValidationError("بيانات العميل غير صالحة.")
+                cid = raw.get("id")
+                if isinstance(cid, bool) or not isinstance(cid, int) or cid <= 0 or cid > 9007199254740991:
+                    raise ValidationError("رقم العميل غير صالح.")
+                name = _to_str(raw.get("name", "")).strip() or _to_str(raw.get("phone", "")).strip() or "عميل"
+                raw_meas = raw.get("measurements") if isinstance(raw.get("measurements"), dict) else {}
+                fields = {
+                    "name": name,
+                    "phone": _to_str(raw.get("phone", "")).strip(),
+                    "notes": _to_str(raw.get("notes", "")),
+                    "jacketNotes": _to_str(raw.get("jacketNotes", "")),
+                    "trouserNotes": _to_str(raw.get("trouserNotes", "")),
+                    "jacketTailor": _to_str(raw.get("jacketTailor", "")).strip(),
+                    "trouserTailor": _to_str(raw.get("trouserTailor", "")).strip(),
+                    "shirtTailor": _to_str(raw.get("shirtTailor", "")).strip(),
+                    "measurements": {k: _to_str(raw_meas.get(k, "")).strip() for k in MEASUREMENT_KEYS},
+                    **_system_link_fields(raw),
+                }
+                target = by_id.get(cid)
+                if target is None:
+                    target = {
+                        "id": cid,
+                        "createdAt": _to_str(raw.get("createdAt", "")).strip() or date.today().isoformat(),
+                        "deliveryDate": "",
+                        "transactions": [],
+                    }
+                    self._data["customers"].append(target)
+                    by_id[cid] = target
+                target.update(fields)
+                target["updatedAt"] = now_iso
+                out.append(copy.deepcopy(target))
+            if out:
+                self._touch_sync_meta(now_iso)
+                try:
+                    self._write_to_disk(self._data)
+                except Exception:
+                    self._data = snapshot
+                    raise
+            return out
+
     def replace_all(self, raw_data: Any) -> dict[str, Any]:
         """التحقق من ملف مستورد واستبدال البيانات الحالية فقط بعد نجاح التحقق."""
         validated = validate_and_normalize_data(raw_data)
@@ -477,8 +598,10 @@ class LocalDataStore:
             raise ValidationError("بيانات المعاملة غير صالحة.")
         tx_date = _to_str(payload.get("date", date.today().isoformat())).strip() or date.today().isoformat()
         item = _to_str(payload.get("item", "")).strip()
-        if item not in ALLOWED_ORDER_TYPES:
-            raise ValidationError("نوع الطلب غير صالح.")
+        if not item:
+            raise ValidationError("اكتب نوع القطعة.")
+        if len(item) > 60:
+            raise ValidationError("نوع القطعة أطول من اللازم.")
         fabric = _to_str(payload.get("fabric", "")).strip()
         meters = _to_str(payload.get("meters", "")).strip()
         total = _to_number(payload.get("total", 0), "الإجمالي")
@@ -492,6 +615,7 @@ class LocalDataStore:
             "total": total,
             "paid": paid,
             "note": note,
+            **_order_link_fields(payload),
         }
 
 
@@ -524,7 +648,8 @@ def merge_databases(local: dict[str, Any], remote: dict[str, Any]) -> dict[str, 
     max_id = 0
 
     for cid in all_cids:
-        max_id = max(max_id, cid)
+        if cid < SYSTEM_ID_BASE:
+            max_id = max(max_id, cid)
         lc = local_map.get(cid)
         rc = remote_map.get(cid)
         del_ts = del_custs.get(str(cid), "")

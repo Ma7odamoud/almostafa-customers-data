@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import config
+from cloudlink import CloudLink, CloudLinkError
 from gdrive import GoogleDriveClient, GoogleDriveError
 from storage import LocalDataStore, StorageError, ValidationError
 
@@ -31,6 +32,7 @@ class AppContext:
         self.store = LocalDataStore(resolved_dir)
         self.gdrive = GoogleDriveClient(resolved_dir)
         self.web_dir = get_web_dir()
+        self.cloud = CloudLink(resolved_dir, self.web_dir)
         self.shutdown_callback: Any = None
 
 
@@ -82,14 +84,37 @@ def make_handler(ctx: AppContext):
                 self._send_json(500, {"error": str(exc)})
             elif isinstance(exc, GoogleDriveError):
                 self._send_json(502, {"error": str(exc)})
+            elif isinstance(exc, CloudLinkError):
+                self._send_json(502, {"error": str(exc)})
             else:
                 self._send_json(500, {"error": f"حدث خطأ غير متوقع: {exc}"})
+
+        def _cloud_allowed(self) -> bool:
+            """
+            مسارات الاتصال بالسيستم بتقبل الطلبات من شاشة البرنامج بس: لازم الطلب يكون فيه العلامة دي،
+            وأي موقع تاني مفتوح في المتصفح مش هيقدر يبعتها.
+            """
+            if self.headers.get("X-Almostafa") != "1":
+                self._send_json(403, {"error": "طلب غير مسموح."})
+                return False
+            return True
 
         def do_GET(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
 
             try:
+                if path.startswith("/api/cloud/") and not self._cloud_allowed():
+                    return
+
+                if path == "/api/cloud/config":
+                    self._send_json(200, ctx.cloud.public_config())
+                    return
+
+                if path == "/api/cloud/state":
+                    self._send_json(200, {"state": ctx.cloud.load_state()})
+                    return
+
                 if path == "/api/status":
                     self._send_json(
                         200,
@@ -136,6 +161,32 @@ def make_handler(ctx: AppContext):
             path = parsed.path
 
             try:
+                if path.startswith("/api/cloud/") and not self._cloud_allowed():
+                    return
+
+                if path == "/api/cloud/config":
+                    body = self._read_json_body()
+                    saved = ctx.cloud.save_config(body if isinstance(body, dict) else {})
+                    self._send_json(200, saved)
+                    return
+
+                if path == "/api/cloud/forget":
+                    ctx.cloud.forget()
+                    self._send_json(200, ctx.cloud.public_config())
+                    return
+
+                if path == "/api/cloud/run":
+                    body = self._read_json_body()
+                    results = ctx.cloud.run(body.get("requests") if isinstance(body, dict) else None)
+                    self._send_json(200, {"results": results})
+                    return
+
+                if path == "/api/cloud/customers":
+                    body = self._read_json_body()
+                    saved = ctx.store.upsert_from_system(body.get("customers") if isinstance(body, dict) else None)
+                    self._send_json(200, {"customers": saved})
+                    return
+
                 if path == "/api/customers":
                     body = self._read_json_body()
                     created = ctx.store.add_customer(body)
@@ -217,6 +268,14 @@ def make_handler(ctx: AppContext):
             path = parsed.path
 
             try:
+                if path == "/api/cloud/state":
+                    if not self._cloud_allowed():
+                        return
+                    body = self._read_json_body()
+                    ctx.cloud.save_state(body.get("state") if isinstance(body, dict) else None)
+                    self._send_json(200, {"ok": True})
+                    return
+
                 m_cust = re.fullmatch(r"/api/customers/(\d+)", path)
                 if m_cust:
                     cid = int(m_cust.group(1))

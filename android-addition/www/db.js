@@ -25,7 +25,60 @@ const MEASUREMENT_KEYS = [
   "fly",
 ];
 
-const ALLOWED_ORDER_TYPES = ["بدلة", "قميص", "بنطلون", "جاكيت", "بليزر", "أخرى"];
+const ALLOWED_ORDER_TYPES = ["بدلة", "جلابية", "قميص", "بنطلون", "جاكيت", "بليزر", "أخرى"];
+
+/** أرقام العملاء اللي جايين من السيستم بتبدأ من هنا (نفس الرقم على كل الأجهزة)، ومبتدخلش في حساب seq. */
+const SYSTEM_ID_BASE = 8000000000000000;
+
+/** ربط العميل بعميل السيستم، لو موجود. */
+function systemLinkFields(c) {
+  const out = {};
+  if (Number.isInteger(c.sysId) && c.sysId > 0) out.sysId = c.sysId;
+  const uid = toStr(c.sysUid || "").trim().toLowerCase();
+  if (uid && uid.length <= 40) out.sysUid = uid;
+  return out;
+}
+
+/** بيانات القطعة اللي بتربطها بطلب السيستم: رقم الزيارة، القماش من المخزن، تكلفة الترزي. */
+function orderLinkFields(tx) {
+  const out = {};
+  const visit = toStr(tx.visitId || "").trim().toLowerCase();
+  if (visit && visit.length <= 40) out.visitId = visit;
+  if (Number.isInteger(tx.fabricId) && tx.fabricId > 0) out.fabricId = tx.fabricId;
+  const src = toStr(tx.fabricSource || "").trim().toUpperCase();
+  if (src === "STORE" || src === "CUSTOMER") out.fabricSource = src;
+  if (tx.tailorFee !== undefined && tx.tailorFee !== null && tx.tailorFee !== "") out.tailorFee = toNum(Number(tx.tailorFee), "تكلفة الترزي");
+  return out;
+}
+
+/**
+ * رقم جديد لعميل أو معاملة، فريد على كل الأجهزة حتى لو اتعمل والجهاز أوفلاين (نفس طريقة نسخة الويندوز).
+ * الرقم = الوقت بالمللي ثانية × ١٠٠٠ + "حارة" الجهاز (رقم عشوائي من ٠ لـ ٩٩٩ بيتختار مرة كل ما التطبيق يفتح).
+ * كل أرقام الجهاز بتنتهي بنفس الحارة، فجهازين بحارتين مختلفتين عمرهم ما يدوا نفس الرقم.
+ * على نفس الجهاز الرقم دايماً أكبر من اللي قبله، والأرقام القديمة الصغيرة بتفضل زي ما هي.
+ * بيفضل أقل من Number.MAX_SAFE_INTEGER لحد سنة ٢٢٥٠ تقريباً.
+ */
+function randomBelow1000() {
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    return buf[0] % 1000;
+  }
+  return Math.floor(Math.random() * 1000);
+}
+
+const SESSION_ID_LANE = randomBelow1000();
+
+function newRecordId(db, nowMs = Date.now(), lane = SESSION_ID_LANE) {
+  const seq = Number(db.seq) || 1;
+  let id = Math.floor(nowMs) * 1000 + lane;
+  if (id < seq) {
+    // أول رقم أكبر من أو يساوي seq وبينتهي بحارة الجهاز
+    id = seq + ((((lane - seq) % 1000) + 1000) % 1000);
+  }
+  db.seq = id + 1;
+  return id;
+}
 
 function emptyDatabase() {
   return {
@@ -82,7 +135,7 @@ function validateAndNormalizeData(raw) {
       throw new Error(`يوجد تكرار في معرّف العميل (${c.id}).`);
     }
     seenCust.add(c.id);
-    maxId = Math.max(maxId, c.id);
+    if (c.id < SYSTEM_ID_BASE) maxId = Math.max(maxId, c.id);
 
     const name = toStr(c.name).trim();
     if (!name) {
@@ -118,12 +171,13 @@ function validateAndNormalizeData(raw) {
       const txObj = {
         id: tx.id,
         date: toStr(tx.date || new Date().toISOString().slice(0, 10)).trim(),
-        item: toStr(tx.item || "أخرى").trim() || "أخرى",
+        item: toStr(tx.item || "أخرى").trim().slice(0, 60) || "أخرى",
         fabric: toStr(tx.fabric || "").trim(),
         meters: toStr(tx.meters || "").trim(),
         total: toNum(tx.total ?? 0, "الإجمالي"),
         paid: toNum(tx.paid ?? 0, "المدفوع"),
         note: toStr(tx.note || ""),
+        ...orderLinkFields(tx),
       };
       if (tx.updatedAt) txObj.updatedAt = toStr(tx.updatedAt);
       txs.push(txObj);
@@ -143,6 +197,7 @@ function validateAndNormalizeData(raw) {
       createdAt: toStr(c.createdAt || new Date().toISOString().slice(0, 10)).trim(),
       measurements,
       transactions: txs,
+      ...systemLinkFields(c),
     };
     if (c.updatedAt) custObj.updatedAt = toStr(c.updatedAt);
     customers.push(custObj);
@@ -200,7 +255,7 @@ function mergeDatabases(local, remote) {
   let maxId = 0;
 
   for (const cid of allIds) {
-    maxId = Math.max(maxId, cid);
+    if (cid < SYSTEM_ID_BASE) maxId = Math.max(maxId, cid);
     const lc = localMap.get(cid);
     const rc = remoteMap.get(cid);
     const delTs = delCusts[String(cid)] || "";
@@ -339,10 +394,51 @@ async function saveDatabase(data) {
   });
 }
 
+const CLOUD_STATE_PATH = "المصطفي/cloud_state.json";
+const CLOUD_STATE_KEY = "cloud";
+
+/** حالة الربط مع السيستم (الصادر اللي مستني النت، الأقمشة، آخر مزامنة). */
+async function loadCloudState() {
+  const fs = getCapFs();
+  if (fs) {
+    try {
+      const res = await fs.readFile({ path: CLOUD_STATE_PATH, directory: CAP_DIR, encoding: "utf8" });
+      return res && res.data ? JSON.parse(res.data) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  const db = await openIdb();
+  return new Promise((resolve) => {
+    const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(CLOUD_STATE_KEY);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => resolve(null);
+  });
+}
+
+async function saveCloudState(state) {
+  const fs = getCapFs();
+  if (fs) {
+    await fs.mkdir({ path: "المصطفي", directory: CAP_DIR, recursive: true }).catch(() => {});
+    await fs.writeFile({ path: CLOUD_STATE_PATH, data: JSON.stringify(state), directory: CAP_DIR, encoding: "utf8" });
+    return;
+  }
+  const db = await openIdb();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME).put(state, CLOUD_STATE_KEY);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(new Error("فشل حفظ حالة الربط مع السيستم."));
+  });
+}
+
 window.AlMostafaDB = {
+  SYSTEM_ID_BASE,
+  loadCloudState,
+  saveCloudState,
   MEASUREMENT_KEYS,
   ALLOWED_ORDER_TYPES,
   emptyDatabase,
+  newRecordId,
   validateAndNormalizeData,
   mergeDatabases,
   loadDatabase,

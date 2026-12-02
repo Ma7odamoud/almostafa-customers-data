@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(LoopbackOAuthPlugin.class);
+        registerPlugin(CloudSqlPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
