@@ -360,6 +360,7 @@ function renderSelectedCustomer() {
           <div class="tx-card-sub">
             القماش: ${escapeHtml(tx.fabric || "-")} | الأمتار: ${escapeHtml(tx.meters || "-")}
             ${tx.note ? `<br/>ملاحظة: ${escapeHtml(tx.note)}` : ""}
+            ${systemBadge(tx) ? `<br/>${systemBadge(tx)}` : ""}
           </div>
           <div class="tx-card-money">
             <span>الإجمالي: <strong>${formatMoney(tx.total)}</strong></span>
@@ -471,127 +472,213 @@ function switchTab(tabName) {
   });
 }
 
-function updateCustomerBalancePreview() {
-  const price = Number($("cust-price").value || 0);
-  const paid = Number($("cust-paid").value || 0);
-  $("cust-remaining").value = formatMoney(price - paid);
+// ------------------------------------------------------------------ الربط مع السيستم (اتصال مباشر بالقاعدة)
+const CloudSql = window.Capacitor && window.Capacitor.Plugins ? window.Capacitor.Plugins.CloudSql : null;
+
+function cleanCustomerFields(c) {
+  return {
+    name: String(c.name || "").trim() || String(c.phone || "").trim() || "عميل",
+    phone: String(c.phone || "").trim(),
+    notes: String(c.notes || ""),
+    jacketNotes: String(c.jacketNotes || ""),
+    trouserNotes: String(c.trouserNotes || ""),
+    jacketTailor: String(c.jacketTailor || "").trim(),
+    trouserTailor: String(c.trouserTailor || "").trim(),
+    shirtTailor: String(c.shirtTailor || "").trim(),
+    measurements: Object.fromEntries(MEASUREMENT_LABELS.map(([k]) => [k, String((c.measurements || {})[k] || "").trim()])),
+  };
 }
 
+const cloud = AlMostafaCloud.create({
+  device: "الموبايل",
+  run: async (requests) => {
+    if (!CloudSql) throw new Error("الاتصال بالسيستم شغال في تطبيق الموبايل بس.");
+    return (await CloudSql.run({ requests })).results;
+  },
+  isConfigured: async () => {
+    if (!CloudSql) return false;
+    state.cloudConfig = await CloudSql.getConfig();
+    return state.cloudConfig.configured;
+  },
+  loadState: () => DB.loadCloudState(),
+  saveState: (st) => DB.saveCloudState(st),
+  getCustomers: () => state.db.customers || [],
+  upsertCustomers: async (list) => {
+    const ts = nowIso();
+    touchSyncMeta(ts);
+    for (const raw of list) {
+      let target = state.db.customers.find((c) => c.id === raw.id);
+      if (!target) {
+        target = { id: raw.id, createdAt: raw.createdAt || todayIso(), deliveryDate: "", transactions: [] };
+        state.db.customers.push(target);
+      }
+      Object.assign(target, cleanCustomerFields(raw));
+      if (raw.sysId) target.sysId = raw.sysId;
+      if (raw.sysUid) target.sysUid = raw.sysUid;
+      target.updatedAt = ts;
+    }
+    await DB.saveDatabase(state.db);
+  },
+  onChange: () => {
+    renderSystemStatus();
+    renderAll();
+  },
+});
+
+function systemBadge(tx) {
+  const info = cloud.orderInfo(tx.visitId);
+  if (!info) return "";
+  return `<span class="cf-badge ${info.tone}">${escapeHtml(info.orderNo ? `في السيستم: ${info.orderNo}` : info.label)}</span>`;
+}
+
+function renderSystemStatus() {
+  const st = cloud.status();
+  const line = $("system-status-line");
+  if (line) {
+    line.classList.toggle("hidden", !st.configured);
+    let label = "السيستم: متصل";
+    if (st.busy) label = "السيستم: بيزامن...";
+    else if (st.lastError) label = "السيستم: مفيش اتصال";
+    if (st.pending) label += ` — ${st.pending} مستني`;
+    line.textContent = label;
+  }
+  const box = $("sys-status");
+  if (!box) return;
+  const cfg = state.cloudConfig || {};
+  if (!document.activeElement || !document.activeElement.closest || !document.activeElement.closest("#form-system")) {
+    $("sys-server").value = cfg.server || "";
+    $("sys-database").value = cfg.database || "";
+    $("sys-user").value = cfg.user || "";
+    $("sys-device").value = cfg.device || "";
+  }
+  $("sys-password-hint").classList.toggle("hidden", !cfg.hasPassword);
+  const lines = [];
+  if (!CloudSql) lines.push("الاتصال بالسيستم شغال في تطبيق الموبايل المتثبت بس.");
+  else if (!st.configured) lines.push("الاتصال لسه متظبطش. اكتب البيانات واضغط «حفظ واختبار الاتصال».");
+  else {
+    lines.push(st.lastError ? `آخر محاولة فشلت: ${st.lastError}` : "الاتصال شغال.");
+    lines.push(`آخر مزامنة: ${st.lastSyncAt ? new Date(st.lastSyncAt).toLocaleString("ar-EG") : "لسه"}`);
+    lines.push(`مستني النت عشان يتبعت: ${st.pending}`);
+    lines.push(`اتبعت ومستني كمبيوتر المحل يسجله: ${st.waiting}`);
+    lines.push(`الأقمشة من السيستم: ${cloud.fabrics().length} صنف`);
+  }
+  box.innerHTML = lines.map((l) => `<p>${escapeHtml(l)}</p>`).join("");
+  const rej = $("sys-rejected");
+  rej.innerHTML = st.rejected.length
+    ? `<h3>طلبات السيستم رفضها</h3>${st.rejected.map((r) => `<p class="cf-badge bad">${escapeHtml(r.error || "")}</p>`).join("")}<button class="btn btn-ghost btn-sm" id="btn-sys-seen">تمام، شفتهم</button>`
+    : "";
+  const seen = $("btn-sys-seen");
+  if (seen) seen.onclick = () => (cloud.markRejectionsSeen(), renderSystemStatus());
+}
+
+async function saveSystemForm(e) {
+  e.preventDefault();
+  const err = $("sys-error");
+  err.classList.add("hidden");
+  if (!CloudSql) {
+    err.textContent = "الاتصال بالسيستم شغال في تطبيق الموبايل المتثبت بس.";
+    err.classList.remove("hidden");
+    return;
+  }
+  const btn = $("btn-sys-save");
+  btn.disabled = true;
+  try {
+    const cfg = await CloudSql.setConfig({
+      server: $("sys-server").value.trim(),
+      database: $("sys-database").value.trim(),
+      user: $("sys-user").value.trim(),
+      password: $("sys-password").value,
+      device: $("sys-device").value.trim(),
+    });
+    $("sys-password").value = "";
+    state.cloudConfig = cfg;
+    await cloud.setConfigured(cfg.configured);
+    await cloud.syncNow();
+    showToast("تم الاتصال بالسيستم بنجاح.");
+  } catch (ex) {
+    err.textContent = ex.message || "تعذر الاتصال بالسيستم";
+    err.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+    renderSystemStatus();
+  }
+}
+
+// ------------------------------------------------------------------ إضافة / تعديل عميل (الشاشة الجديدة)
 function openCustomerModal(customer = null) {
   $("modal-customer-title").textContent = customer ? "تعديل بيانات العميل" : "إضافة عميل جديد";
-  $("cust-id").value = customer ? String(customer.id) : "";
-  $("cust-name").value = customer ? customer.name : "";
-  const { code, num } = splitPhone(customer ? customer.phone : "");
-  $("cust-country-code").value = code;
-  $("cust-phone").value = num;
-  $("cust-jacket-notes").value = customer ? customer.jacketNotes || "" : "";
-  $("cust-trouser-notes").value = customer ? customer.trouserNotes || "" : "";
-  $("cust-jacket-tailor").value = customer ? customer.jacketTailor || "" : "";
-  $("cust-trouser-tailor").value = customer ? customer.trouserTailor || "" : "";
-  $("cust-shirt-tailor").value = customer ? customer.shirtTailor || "" : "";
-  $("cust-delivery-date").value = customer ? customer.deliveryDate || "" : "";
-  for (const [key] of MEASUREMENT_LABELS) {
-    $(`m-${key}`).value =
-      customer && customer.measurements ? customer.measurements[key] || "" : "";
-  }
-  const paySection = $("cust-initial-payment-section");
-  if (customer) {
-    paySection.classList.add("hidden");
-  } else {
-    paySection.classList.remove("hidden");
-    $("cust-fabric").value = "";
-    $("cust-meters").value = "";
-    $("cust-price").value = "0";
-    $("cust-paid").value = "0";
-    updateCustomerBalancePreview();
-  }
+  AlMostafaForms.mountCustomerForm($("customer-form-host"), {
+    customer,
+    cloud,
+    onCancel: () => closeModal("modal-customer"),
+    onSubmit: (data) => saveCustomerForm(customer, data),
+  });
   openModal("modal-customer");
 }
 
-async function saveCustomerForm(e) {
-  e.preventDefault();
-  const idStr = $("cust-id").value;
-  const name = $("cust-name").value.trim();
-  if (!name) return;
-
-  const measurements = {};
-  for (const [key] of MEASUREMENT_LABELS) {
-    measurements[key] = $(`m-${key}`).value.trim();
+function addOrderTransactions(customer, order, ts) {
+  const visitId = cloud.newId();
+  for (const tx of AlMostafaForms.itemsToTransactions(order, visitId)) {
+    customer.transactions.push({ id: nextId(), ...tx, updatedAt: ts });
   }
+  if (order.dueDate) customer.deliveryDate = order.dueDate;
+  customer.updatedAt = ts;
+  return visitId;
+}
+
+async function saveCustomerForm(existing, data) {
   const ts = nowIso();
   touchSyncMeta(ts);
-  const fullPhone = combinePhone($("cust-country-code").value, $("cust-phone").value);
-  const jNotes = $("cust-jacket-notes").value;
-  const tNotes = $("cust-trouser-notes").value;
-  const jTailor = $("cust-jacket-tailor").value.trim();
-  const tTailor = $("cust-trouser-tailor").value.trim();
-  const sTailor = $("cust-shirt-tailor").value.trim();
-  const dDate = $("cust-delivery-date").value;
-
-  if (idStr) {
-    const cid = Number(idStr);
-    const cust = state.db.customers.find((c) => c.id === cid);
-    if (cust) {
-      cust.name = name;
-      cust.phone = fullPhone;
-      cust.jacketNotes = jNotes;
-      cust.trouserNotes = tNotes;
-      cust.jacketTailor = jTailor;
-      cust.trouserTailor = tTailor;
-      cust.shirtTailor = sTailor;
-      cust.deliveryDate = dDate;
-      cust.notes = "";
-      cust.measurements = measurements;
-      cust.updatedAt = ts;
-    }
-    showToast("تم تحديث بيانات العميل.");
+  let customer;
+  let visitId = null;
+  if (existing) {
+    customer = state.db.customers.find((c) => c.id === existing.id);
+    if (!customer) return;
+    Object.assign(customer, data.customer, { updatedAt: ts });
   } else {
-    const cid = nextId();
-    const newCust = {
-      id: cid,
-      name,
-      phone: fullPhone,
-      jacketNotes: jNotes,
-      trouserNotes: tNotes,
-      jacketTailor: jTailor,
-      trouserTailor: tTailor,
-      shirtTailor: sTailor,
-      deliveryDate: dDate,
-      notes: "",
+    customer = {
+      id: nextId(),
+      deliveryDate: "",
       createdAt: todayIso(),
-      updatedAt: ts,
-      measurements,
       transactions: [],
+      ...data.customer,
+      updatedAt: ts,
     };
-    const fabric = $("cust-fabric").value.trim();
-    const meters = $("cust-meters").value.trim();
-    const price = Number($("cust-price").value || 0);
-    const paid = Number($("cust-paid").value || 0);
-    if (price > 0 || paid > 0 || fabric || meters) {
-      newCust.transactions.push({
-        id: nextId(),
-        date: todayIso(),
-        item: "بدلة",
-        fabric,
-        meters,
-        total: price,
-        paid,
-        note: "",
-        updatedAt: ts,
-      });
-    }
-    state.db.customers.push(newCust);
-    state.selectedCustomerId = cid;
-    showToast("تمت إضافة العميل.");
+    state.db.customers.push(customer);
+    state.selectedCustomerId = customer.id;
+    if (data.order) visitId = addOrderTransactions(customer, data.order, ts);
   }
-
   await persistLocalAndSync();
+  if (visitId) cloud.queueOrder(customer, data.order, visitId);
+  else cloud.queueCustomer(customer);
+  showToast(existing ? "تم تحديث بيانات العميل." : data.order ? "تمت إضافة العميل وطلبه، وهيتبعت للسيستم." : "تمت إضافة العميل.");
   closeModal("modal-customer");
   renderAll();
   if (state.selectedCustomerId) {
     $("mobile-customers-list-view").classList.add("hidden");
     $("mobile-customer-detail-view").classList.remove("hidden");
   }
+}
+
+function openOrderModal(customerId) {
+  const customer = state.db.customers.find((c) => c.id === customerId);
+  if (!customer) return;
+  AlMostafaForms.mountOrderForm($("order-form-host"), {
+    customer,
+    cloud,
+    onCancel: () => closeModal("modal-order"),
+    onSubmit: async ({ order }) => {
+      const ts = nowIso();
+      touchSyncMeta(ts);
+      const visitId = addOrderTransactions(customer, order, ts);
+      await persistLocalAndSync();
+      cloud.queueOrder(customer, order, visitId);
+      closeModal("modal-order");
+      renderAll();
+      showToast("تم حفظ الطلب، وهيتبعت للسيستم.");
+    },
+  });
+  openModal("modal-order");
 }
 
 async function deleteSelectedCustomer() {
@@ -630,6 +717,13 @@ function openTxModal(customerId, txId = null) {
   $("tx-customer-id").value = String(customerId);
   $("tx-date").value = tx ? tx.date : todayIso();
   $("tx-item").value = tx ? tx.item : "بدلة";
+  $("tx-fee").value = tx && tx.tailorFee ? String(tx.tailorFee) : "0";
+  const info = tx ? cloud.orderInfo(tx.visitId) : null;
+  const note = $("tx-system-note");
+  note.classList.toggle("hidden", !info);
+  note.textContent = info
+    ? `${info.label}. أي دفعة زيادة هنا بتتبعت للسيستم. باقي التعديلات (القماش والسعر) بتتعمل من السيستم نفسه.`
+    : "";
   $("tx-fabric").value = tx ? tx.fabric || "" : "";
   $("tx-meters").value = tx ? tx.meters || "" : "";
   $("tx-total").value = tx ? String(tx.total) : "0";
@@ -648,9 +742,12 @@ async function saveTxForm(e) {
 
   const ts = nowIso();
   touchSyncMeta(ts);
+  const before = txId ? cust.transactions.find((t) => t.id === Number(txId)) : null;
   const txData = {
+    ...(before ? { visitId: before.visitId, fabricId: before.fabricId, fabricSource: before.fabricSource } : {}),
+    tailorFee: Number($("tx-fee").value || 0),
     date: $("tx-date").value,
-    item: $("tx-item").value,
+    item: $("tx-item").value.trim() || "بدلة",
     fabric: $("tx-fabric").value.trim(),
     meters: $("tx-meters").value.trim(),
     total: Number($("tx-total").value || 0),
@@ -671,6 +768,9 @@ async function saveTxForm(e) {
   cust.updatedAt = ts;
 
   await persistLocalAndSync();
+  if (before && before.visitId && txData.paid > Number(before.paid || 0)) {
+    cloud.queuePayment(before.visitId, Math.round((txData.paid - Number(before.paid || 0)) * 100) / 100, txData.date);
+  }
   closeModal("modal-tx");
   renderAll();
 }
@@ -1062,12 +1162,22 @@ function bindEvents() {
   $("btn-print-slip").addEventListener("click", () => chooseSlipScope("print"));
   $("btn-export-slip-img").addEventListener("click", () => chooseSlipScope("image"));
 
-  $("form-customer").addEventListener("submit", saveCustomerForm);
-  $("cust-price").addEventListener("input", updateCustomerBalancePreview);
-  $("cust-paid").addEventListener("input", updateCustomerBalancePreview);
-
   $("btn-add-tx").addEventListener("click", () => {
-    if (state.selectedCustomerId) openTxModal(state.selectedCustomerId, null);
+    if (state.selectedCustomerId) openOrderModal(state.selectedCustomerId);
+  });
+  $("form-system").addEventListener("submit", saveSystemForm);
+  $("btn-sys-sync").addEventListener("click", () =>
+    cloud
+      .syncNow()
+      .then(() => showToast("تمت المزامنة مع السيستم."))
+      .catch((e) => showErrorBanner(e.message || "تعذر الاتصال بالسيستم."))
+  );
+  $("btn-sys-forget").addEventListener("click", async () => {
+    const ok = await confirmDialog("مسح بيانات الاتصال", "التطبيق هيبطل يتصل بالسيستم لحد ما تكتب البيانات تاني. البيانات اللي على الموبايل مش هتتمسح.");
+    if (!ok || !CloudSql) return;
+    state.cloudConfig = await CloudSql.forget();
+    await cloud.setConfigured(false);
+    renderSystemStatus();
   });
   $("form-tx").addEventListener("submit", saveTxForm);
   $("tx-total").addEventListener("input", updateTxBalancePreview);
@@ -1111,6 +1221,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     renderAll();
     syncWithCloud(true);
     setInterval(() => syncWithCloud(true), 30000);
+    cloud.start().catch(() => undefined);
   } catch (err) {
     showErrorBanner(err.message || "تعذر تحميل قاعدة البيانات المحلية.");
   }
