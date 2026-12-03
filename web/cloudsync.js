@@ -14,6 +14,7 @@
  *   loadState() / saveState(state)
  *   getCustomers()         عملاء التطبيق
  *   upsertCustomers(list)  يحفظ عملاء (جداد أو متعدلين) بنفس الرقم، من غير ما يمسح معاملاتهم
+ *   removeCustomers(ids)   يمسح عملاء من التطبيق (اتمسحوا أو اتدمجوا في السيستم)
  *   device                 اسم الجهاز (يظهر في السيستم)
  *   onChange()             يعيد رسم الشاشة
  */
@@ -95,6 +96,7 @@
         fabrics: [],
         fabricsAt: null,
         mark: EMPTY_MARK,
+        delMark: EMPTY_MARK,
         initialPushDone: false,
         lastSyncAt: null,
         lastError: null,
@@ -193,6 +195,21 @@
       return queue("order.create", payload, msgId);
     }
 
+    /**
+     * العميل اتمسح من التطبيق: لو كان متسجل في السيستم يتمسح من هناك كمان
+     * (السيستم بيرفض لو عليه طلبات أو فواتير، والسبب بيظهر في شاشة الاتصال).
+     */
+    function queueDelete(c) {
+      if (!c || !c.id) return null;
+      // أي تعديل لسه ما اتبعتش على نفس العميل ملوش لازمة
+      st.outbox = st.outbox.filter((x) => !(x.kind === "customer.save" && x.payload.appId === c.id));
+      if (!c.sysId && !c.sysUid) {
+        persist();
+        return null;
+      }
+      return queue("customer.delete", { appId: c.id, sysId: c.sysId || null });
+    }
+
     function queuePayment(visitId, amount, date) {
       if (!visitId || !(num(amount) > 0)) return null;
       return queue("order.payment", { orderMsgId: visitId, amount: num(amount), date: date || todayIso() });
@@ -284,6 +301,7 @@
       reqs.push({ name: "orders", params: { ids: JSON.stringify([...new Set(orderIds)].slice(-1000)) } });
       reqs.push({ name: "fabrics" });
       reqs.push({ name: "customers", params: { mark: st.mark || EMPTY_MARK } });
+      reqs.push({ name: "deleted", params: { mark: st.delMark || EMPTY_MARK } });
 
       let res;
       try {
@@ -322,10 +340,10 @@
         const w = st.watch[id];
         st.results[id] = { state: r.state, kind: r.kind, result, error: r.error || null, at: new Date().toISOString() };
         delete st.watch[id];
-        if (r.state === "DONE" && result && result.customerId && w && w.appId) {
+        if (r.state === "DONE" && r.kind !== "customer.delete" && result && result.customerId && w && w.appId) {
           links.push({ appId: w.appId, customerId: result.customerId, uid: result.uid || null });
         }
-        if (r.state === "DONE" && r.kind === "customer.save") delete st.results[id]; // مش محتاجينها تاني
+        if (r.state === "DONE" && (r.kind === "customer.save" || r.kind === "customer.delete")) delete st.results[id]; // مش محتاجينها تاني
       }
       // 3) حالة الطلبات في السيستم
       for (const o of res[i++] || []) {
@@ -339,8 +357,12 @@
       const rows = res[i++] || [];
       await mergeCustomers(rows, links);
       if (rows.length) st.mark = rows[rows.length - 1].rv;
-      const more = rows.length >= 500;
-      // 6) أول مرة: كل عملاء التطبيق يتبعتوا للسيستم
+      // 6) العملاء اللي اتمسحوا أو اتدمجوا في السيستم (بعد العملاء، عشان اللي اتدمج يكون اتربط بالعميل اللي فضل)
+      const gone = res[i++] || [];
+      await removeDeleted(gone);
+      if (gone.length) st.delMark = gone[gone.length - 1].rv;
+      const more = rows.length >= 500 || gone.length >= 500;
+      // 7) أول مرة: كل عملاء التطبيق يتبعتوا للسيستم
       if (!st.initialPushDone && !more) {
         for (const c of adapter.getCustomers() || []) {
           if (!c.sysUid && !st.outbox.some((m) => m.payload && (m.payload.appId === c.id || (m.payload.customer && m.payload.customer.appId === c.id)))) {
@@ -375,10 +397,21 @@
         }
       }
 
+      const dropped = [];
       for (const r of rows) {
         const uid = String(r.uid || "").toLowerCase();
-        let c = local.find((x) => x.sysUid === uid);
-        if (!c && r.app_id) c = byId.get(r.app_id) || null;
+        const byUid = local.find((x) => x.sysUid === uid && !dropped.includes(x.id)) || null;
+        // عميل التطبيق نفسه أولى (بعد الدمج في السيستم، العميل اللي فضل بياخد رقم التطبيق)
+        let c = (r.app_id && byId.get(r.app_id)) || byUid;
+        if (byUid && c !== byUid) {
+          // نسخة تانية من نفس العميل كانت جاية من السيستم: تتشال لو مفيهاش معاملات، أو تتفك من السيستم
+          if (!(byUid.transactions || []).length) dropped.push(byUid.id);
+          else {
+            byUid.sysId = null;
+            byUid.sysUid = null;
+            changedList.set(byUid.id, byUid);
+          }
+        }
         if (!c) c = byId.get(SYS_ID_BASE + r.id) || null;
         let linkedByPhone = false;
         if (!c && phoneKey(r.phone)) {
@@ -417,7 +450,27 @@
           st.outbox.push({ msgId: uuid(), kind: "customer.save", payload: customerPayload(c), createdAt: new Date().toISOString() });
         }
       }
+      for (const id of dropped) changedList.delete(id);
       if (changedList.size) await adapter.upsertCustomers([...changedList.values()]);
+      if (dropped.length) await adapter.removeCustomers(dropped);
+    }
+
+    /** عميل اتمسح من السيستم (أو اتدمج في عميل تاني): يتمسح من التطبيق، إلا لو عليه معاملات في التطبيق فيتفك من السيستم بس. */
+    async function removeDeleted(rows) {
+      if (!rows.length) return;
+      const ids = new Set(rows.map((r) => Number(r.id)));
+      const remove = [];
+      const unlink = [];
+      for (const c of adapter.getCustomers() || []) {
+        if (!c.sysId || !ids.has(Number(c.sysId))) continue;
+        if ((c.transactions || []).length) {
+          c.sysId = null;
+          c.sysUid = null;
+          unlink.push(c);
+        } else remove.push(c.id);
+      }
+      if (unlink.length) await adapter.upsertCustomers(unlink);
+      if (remove.length) await adapter.removeCustomers(remove);
     }
 
     async function start() {
@@ -438,6 +491,7 @@
     function resetLink() {
       // بعد تغيير القاعدة: يبدأ من الأول (الصادر يفضل زي ما هو)
       st.mark = EMPTY_MARK;
+      st.delMark = EMPTY_MARK;
       st.initialPushDone = false;
       st.fabrics = [];
       persist();
@@ -447,6 +501,7 @@
       start,
       syncNow,
       queueCustomer,
+      queueDelete,
       queueOrder,
       queuePayment,
       orderInfo,
