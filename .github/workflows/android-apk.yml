@@ -68,6 +68,13 @@ jobs:
           fi
           grep -n 'almostafa' "$MANIFEST"
 
+      # رقم نسخة جديد كل بناء: الموبايل بيعرف إن دي نسخة أحدث ويحدّث الأيقونة والاسم من غير كاش
+      - name: Version number
+        run: |
+          GRADLE=android/app/build.gradle
+          perl -pi -e 's/versionCode\s+\d+/versionCode ${{ github.run_number }}/; s/versionName\s+"[^"]*"/versionName "1.${{ github.run_number }}"/' "$GRADLE"
+          grep -nE 'versionCode|versionName' "$GRADLE"
+
       # أيقونة التطبيق: لوجو المصطفى (كل المقاسات، والأيقونة المتغيرة الشكل في أندرويد ٨ وأحدث)
       - name: App icon
         run: |
