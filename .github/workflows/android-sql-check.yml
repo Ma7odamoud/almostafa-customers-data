@@ -63,5 +63,5 @@ jobs:
           disable-animations: true
           script: |
             adb push sqlcheck/device.jar /data/local/tmp/sqlcheck.jar
-            adb shell "CLASSPATH=/data/local/tmp/sqlcheck.jar app_process /system/bin SqlCheck 10.0.2.2 1433 '$SA_PW' off request require" | tee sqlcheck/android.txt
+            adb shell "CLASSPATH=/data/local/tmp/sqlcheck.jar app_process -Dsqlcheck.tmp=/data/local/tmp /system/bin SqlCheck 10.0.2.2 1433 '$SA_PW' off request require" | tee sqlcheck/android.txt
             grep -q 'SQLCHECK DONE failed=0' sqlcheck/android.txt

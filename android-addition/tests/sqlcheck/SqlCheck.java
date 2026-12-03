@@ -15,6 +15,8 @@ public class SqlCheck {
         Properties p = new Properties();
         p.setProperty("user", "sa");
         p.setProperty("password", a[2]);
+        // same as the app: an existing writable folder for the driver's temp files
+        p.setProperty("bufferDir", System.getProperty("sqlcheck.tmp", System.getProperty("java.io.tmpdir")));
         int failed = 0;
         for (int i = 3; i < a.length; i++) {
             String url = "jdbc:jtds:sqlserver://" + a[0] + ":" + a[1] + "/master;ssl=" + a[i] + ";loginTimeout=20;socketTimeout=90";

@@ -167,6 +167,9 @@ public class CloudSqlPlugin extends Plugin {
         Properties props = new Properties();
         props.setProperty("user", user);
         props.setProperty("password", decrypt(stored));
+        // jTDS keeps big results in temp files; on Android the default temp folder may not exist,
+        // which fails every login with "The BUFFERDIR connection property is invalid"
+        props.setProperty("bufferDir", getContext().getCacheDir().getAbsolutePath());
         JSONArray results = new JSONArray();
         try (Connection conn = DriverManager.getConnection(jdbcUrl(server, database), props)) {
             for (int i = 0; i < sqls.size(); i++) {
