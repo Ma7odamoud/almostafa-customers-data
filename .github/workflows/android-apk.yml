@@ -85,6 +85,8 @@ jobs:
         run: |
           ./gradlew assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk ../almostafa.apk
+          # the system-database driver needs its message files inside the app
+          unzip -l ../almostafa.apk | grep 'net/sourceforge/jtds/jdbc/Messages.properties'
 
       - uses: actions/upload-artifact@v4
         with:

@@ -41,6 +41,10 @@ jobs:
           D8=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)d8
           "$D8" --min-api 26 --output . check.jar jtds.jar
           ls -la classes.dex
+          # Android needs jTDS's .properties files next to the dex (d8 keeps only classes)
+          mkdir res && (cd res && unzip -q ../jtds.jar -x '*.class' 'META-INF/*')
+          cp classes.dex res/ && (cd res && zip -qr ../device.jar .)
+          unzip -l device.jar | grep -E 'classes.dex|Messages.properties'
           # first a run on this computer, to show the test server itself is fine
           java -cp check.jar:jtds.jar SqlCheck 127.0.0.1 1433 "$SA_PW" off request require
 
@@ -58,6 +62,6 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
-            adb push sqlcheck/classes.dex /data/local/tmp/sqlcheck.dex
-            adb shell "CLASSPATH=/data/local/tmp/sqlcheck.dex app_process /system/bin SqlCheck 10.0.2.2 1433 '$SA_PW' off request require" | tee sqlcheck/android.txt
+            adb push sqlcheck/device.jar /data/local/tmp/sqlcheck.jar
+            adb shell "CLASSPATH=/data/local/tmp/sqlcheck.jar app_process /system/bin SqlCheck 10.0.2.2 1433 '$SA_PW' off request require" | tee sqlcheck/android.txt
             grep -q 'SQLCHECK DONE failed=0' sqlcheck/android.txt
