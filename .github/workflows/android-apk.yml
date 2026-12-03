@@ -1,0 +1,105 @@
+name: Build Android APK
+
+# يبني تطبيق الموبايل من فولدر android-addition.
+# على الفرع الرئيسي: الملف بينزل في صفحة "Releases" بلينك تحميل ثابت:
+#   https://github.com/Ma7odamoud/almostafa-customers-data/releases/download/android/almostafa.apk
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'claude/**']
+    paths:
+      - 'android-addition/**'
+      - '.github/workflows/android-apk.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-addition
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # بيانات تسجيل الدخول بجوجل (اختيارية): من Settings → Secrets and variables → Actions
+      # GOOGLE_CLIENT_ID و GOOGLE_CLIENT_SECRET. من غيرها التطبيق شغال، بس ربط جوجل درايف مش هيشتغل.
+      - name: Write config.js
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          node -e '
+            const cfg = { GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "", GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || "" };
+            require("fs").writeFileSync("www/config.js", "window.ALMOSTAFA_CONFIG = " + JSON.stringify(cfg) + ";\n");
+          '
+
+      - name: Install dependencies and add Android platform
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+
+      - name: Add the native plugins (Google sign-in, system database)
+        run: |
+          SRC=android/app/src/main/java/com/almostafa/tailoring
+          mkdir -p "$SRC"
+          cp native/MainActivity.java "$SRC/MainActivity.java"
+          cp native/LoopbackOAuthPlugin.java "$SRC/LoopbackOAuthPlugin.java"
+          cp native/CloudSqlPlugin.java "$SRC/CloudSqlPlugin.java"
+          GRADLE=android/app/build.gradle
+          if ! grep -q 'net.sourceforge.jtds:jtds' "$GRADLE"; then
+            perl -0pi -e "s#(\ndependencies \{)#\$1\n    implementation 'net.sourceforge.jtds:jtds:1.3.1'#" "$GRADLE"
+          fi
+          grep -n 'jtds' "$GRADLE"
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'android:scheme="almostafa"' "$MANIFEST"; then
+            perl -0pi -e 's#(</intent-filter>)#$1\n            <intent-filter>\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <category android:name="android.intent.category.BROWSABLE" />\n                <data android:scheme="almostafa" />\n            </intent-filter>#' "$MANIFEST"
+          fi
+          grep -n 'almostafa' "$MANIFEST"
+
+      - name: App icon
+        run: |
+          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p "android/app/src/main/res/$dir"
+            cp www/logo.png "android/app/src/main/res/$dir/ic_launcher.png"
+            cp www/logo.png "android/app/src/main/res/$dir/ic_launcher_round.png"
+          done
+
+      # نفس مفتاح التوقيع كل مرة، عشان النسخة الجديدة تتثبت فوق القديمة من غير ما تمسحها
+      - name: Fixed signing key
+        run: |
+          mkdir -p ~/.android
+          cp signing/debug.keystore ~/.android/debug.keystore
+
+      - name: Build APK
+        working-directory: android-addition/android
+        run: |
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../almostafa.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: almostafa-android-apk
+          path: android-addition/almostafa.apk
+
+      - name: Publish the download link
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android --yes --cleanup-tag || true
+          gh release create android almostafa.apk \
+            --title "تطبيق الموبايل — آخر نسخة" \
+            --notes "اتبنى من الفرع الرئيسي ($(git rev-parse --short HEAD)) يوم $(date -u +%Y-%m-%d). نزّل almostafa.apk وثبّته على الموبايل." \
+            --latest
