@@ -663,6 +663,8 @@ function openCustomerModal(customer = null) {
     cloud,
     onCancel: () => closeModal("modal-customer"),
     onSubmit: (data) => saveCustomerForm(customer, data),
+    // تعديل عميل من غير ما اسمه يتغير مسموح حتى لو فيه نسخة قديمة مكررة
+    nameTaken: (name) => (customer && nameKey(customer.name) === nameKey(name) ? null : sameNameCustomer(name, customer ? customer.id : null)),
   });
   openModal("modal-customer");
 }
@@ -675,6 +677,18 @@ function addOrderTransactions(customer, order, ts) {
   if (order.dueDate) customer.deliveryDate = order.dueDate;
   customer.updatedAt = ts;
   return visitId;
+}
+
+/** مفيش عميلين بنفس الاسم (المسافات مش بتفرق): يرجع اسم العميل التاني لو موجود. */
+function nameKey(name) {
+  return String(name || "").replace(/[\s\u00a0]+/g, "");
+}
+
+function sameNameCustomer(name, exceptId) {
+  const key = nameKey(name);
+  if (!key) return null;
+  const other = (state.db.customers || []).find((c) => c.id !== exceptId && nameKey(c.name) === key);
+  return other ? other.name : null;
 }
 
 async function saveCustomerForm(existing, data) {

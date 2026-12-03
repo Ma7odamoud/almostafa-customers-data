@@ -51,6 +51,11 @@
   }
 
   /** التطبيق بيكتب +201001234567، والسيستم بيكتب 01001234567. */
+  /** الاسم من غير مسافات: «سيف علي خان» و«سيف علي  خان» نفس الاسم. */
+  function nameKey(name) {
+    return String(name || "").replace(/[\s\u00a0]+/g, "");
+  }
+
   function toSystemPhone(phone) {
     const p = String(phone || "").replace(/\s+/g, "");
     if (p.startsWith("+20")) return "0" + p.slice(3).replace(/^0/, "");
@@ -418,6 +423,11 @@
           c = local.find((x) => !x.sysUid && phoneKey(x.phone) === phoneKey(r.phone)) || null;
           linkedByPhone = !!c;
         }
+        if (!c && nameKey(r.name)) {
+          // نفس الاسم بالظبط (المسافات مش بتفرق) = نفس العميل، مش نسخة تانية
+          c = local.find((x) => !x.sysUid && !dropped.includes(x.id) && nameKey(x.name) === nameKey(r.name)) || null;
+          linkedByPhone = !!c;
+        }
         const fields = {
           name: r.name || "",
           phone: toAppPhone(r.phone || ""),
@@ -515,5 +525,5 @@
     };
   }
 
-  global.AlMostafaCloud = { create, SYS_ID_BASE, MEASUREMENT_KEYS, phoneKey, toSystemPhone, toAppPhone, uuid };
+  global.AlMostafaCloud = { create, SYS_ID_BASE, MEASUREMENT_KEYS, phoneKey, nameKey, toSystemPhone, toAppPhone, uuid };
 })(typeof window !== "undefined" ? window : globalThis);
