@@ -23,6 +23,8 @@ const MEASUREMENT_LABELS = [...JACKET_MEASUREMENTS, ...TROUSER_MEASUREMENTS];
 const state = {
   db: { customers: [], seq: 1 },
   selectedCustomerId: null,
+  selectMode: false, // تحديد أكتر من عميل للمسح
+  picked: new Set(),
   status: null,
 };
 
@@ -227,18 +229,49 @@ function getCustomerTotals(customer) {
   return { total, paid, balance: total - paid };
 }
 
-function renderCustomersList() {
-  const query = $("customer-search").value.trim().toLowerCase();
-  const customers = state.db.customers || [];
-  $("customers-count").textContent = String(customers.length);
-
-  const filtered = customers.filter((c) => {
+function filterCustomers(customers, query) {
+  return customers.filter((c) => {
     if (!query) return true;
     return (
       (c.name || "").toLowerCase().includes(query) ||
       (c.phone || "").toLowerCase().includes(query)
     );
   });
+}
+
+function visibleCustomers() {
+  return filterCustomers(state.db.customers || [], $("customer-search").value.trim().toLowerCase());
+}
+
+function renderSelectBar(filtered) {
+  // اللي اتمسح أو اختفى من القائمة ما يفضلش متحدد
+  const ids = new Set((state.db.customers || []).map((c) => c.id));
+  for (const id of [...state.picked]) if (!ids.has(id)) state.picked.delete(id);
+  $("btn-select-mode").classList.toggle("hidden", state.selectMode);
+  $("select-actions").classList.toggle("hidden", !state.selectMode);
+  const n = state.picked.size;
+  $("select-count").textContent = `${n} محدد`;
+  $("btn-delete-selected").disabled = n === 0;
+  $("btn-delete-selected").textContent = n ? `مسح المحدد (${n})` : "مسح المحدد";
+  const here = filtered.filter((c) => state.picked.has(c.id)).length;
+  const all = $("select-all");
+  all.checked = filtered.length > 0 && here === filtered.length;
+  all.indeterminate = here > 0 && here < filtered.length;
+}
+
+function setSelectMode(on) {
+  state.selectMode = on;
+  if (!on) state.picked.clear();
+  renderCustomersList();
+}
+
+function renderCustomersList() {
+  const query = $("customer-search").value.trim().toLowerCase();
+  const customers = state.db.customers || [];
+  $("customers-count").textContent = String(customers.length);
+
+  const filtered = filterCustomers(customers, query);
+  renderSelectBar(filtered);
 
   const container = $("customers-list");
   if (filtered.length === 0) {
@@ -255,9 +288,9 @@ function renderCustomersList() {
         ? `<button class="btn-wa-mini" data-wa-url="${escapeHtml(waUrl)}" title="واتساب">واتساب</button>`
         : "";
       return `
-        <div class="customer-item ${isActive}" data-id="${c.id}">
+        <div class="customer-item ${isActive} ${state.picked.has(c.id) ? "picked" : ""}" data-id="${c.id}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-            <div class="customer-item-name">${escapeHtml(c.name)}</div>
+            <div class="customer-item-name" style="display:flex;align-items:center;">${state.selectMode ? `<input type="checkbox" class="cust-check" ${state.picked.has(c.id) ? "checked" : ""} aria-label="تحديد ${escapeHtml(c.name)}" />` : ""}${escapeHtml(c.name)}</div>
             ${waBtn}
           </div>
           <div class="customer-item-meta">
@@ -278,6 +311,13 @@ function renderCustomersList() {
 
   container.querySelectorAll(".customer-item").forEach((el) => {
     el.addEventListener("click", () => {
+      if (state.selectMode) {
+        const id = Number(el.dataset.id);
+        if (state.picked.has(id)) state.picked.delete(id);
+        else state.picked.add(id);
+        renderCustomersList();
+        return;
+      }
       state.selectedCustomerId = Number(el.dataset.id);
       renderCustomersList();
       renderSelectedCustomer();
@@ -524,6 +564,15 @@ const cloud = AlMostafaCloud.create({
       else state.db.customers[idx] = saved;
     }
   },
+  removeCustomers: async (ids) => {
+    const done = new Set();
+    for (const id of ids) {
+      await api(`/api/customers/${id}`, { method: "DELETE" }).catch(() => undefined);
+      done.add(id);
+    }
+    state.db.customers = state.db.customers.filter((c) => !done.has(c.id));
+    if (done.has(state.selectedCustomerId)) state.selectedCustomerId = null;
+  },
   onChange: () => {
     renderSystemStatus();
     if (state.db && state.db.customers) renderAll();
@@ -616,6 +665,8 @@ function openCustomerModal(customer = null) {
     cloud,
     onCancel: () => closeModal("modal-customer"),
     onSubmit: (data) => saveCustomerForm(customer, data),
+    // تعديل عميل من غير ما اسمه يتغير مسموح حتى لو فيه نسخة قديمة مكررة
+    nameTaken: (name) => (customer && nameKey(customer.name) === nameKey(name) ? null : sameNameCustomer(name, customer ? customer.id : null)),
   });
   openModal("modal-customer");
 }
@@ -630,6 +681,18 @@ async function addOrderTransactions(customer, order) {
     customer.transactions.push(created);
   }
   cloud.queueOrder(customer, order, visitId);
+}
+
+/** مفيش عميلين بنفس الاسم (المسافات مش بتفرق): يرجع اسم العميل التاني لو موجود. */
+function nameKey(name) {
+  return String(name || "").replace(/[\s\u00a0]+/g, "");
+}
+
+function sameNameCustomer(name, exceptId) {
+  const key = nameKey(name);
+  if (!key) return null;
+  const other = (state.db.customers || []).find((c) => c.id !== exceptId && nameKey(c.name) === key);
+  return other ? other.name : null;
 }
 
 async function saveCustomerForm(existing, data) {
@@ -682,6 +745,25 @@ function openOrderModal(customerId) {
   openModal("modal-order");
 }
 
+async function deletePickedCustomers() {
+  const list = (state.db.customers || []).filter((c) => state.picked.has(c.id));
+  if (!list.length) return;
+  const names = list.slice(0, 6).map((c) => `«${c.name}»`).join("، ") + (list.length > 6 ? ` و${list.length - 6} غيرهم` : "");
+  const linked = list.filter((c) => c.sysId || c.sysUid).length;
+  const ok = await confirmDialog(
+    `مسح ${list.length} عميل`,
+    `هتمسح ${names} وكل معاملاتهم. ${linked ? "اللي متسجل منهم في السيستم هيتمسح من هناك كمان، إلا لو عليه طلبات. " : ""}لا يمكن التراجع عن هذا الإجراء.`
+  );
+  if (!ok) return;
+  try {
+    await removeCustomersNow(list);
+    showToast(list.length === 1 ? "تم حذف العميل." : `تم حذف ${list.length} عميل.`);
+    setSelectMode(false);
+  } catch (e) {
+    showToast((e && e.message) || "حصلت مشكلة في المسح", "error");
+  }
+}
+
 async function deleteSelectedCustomer() {
   const customer = (state.db.customers || []).find(
     (c) => c.id === state.selectedCustomerId
@@ -694,12 +776,26 @@ async function deleteSelectedCustomer() {
   );
   if (!ok) return;
 
-  await api(`/api/customers/${customer.id}`, { method: "DELETE" });
-  state.db.customers = state.db.customers.filter((c) => c.id !== customer.id);
-  state.selectedCustomerId = null;
-  renderAll();
+  await removeCustomersNow([customer]);
   showToast("تم حذف العميل.");
-  syncWithCloud(true);
+}
+
+/** يمسح العملاء من الكمبيوتر، ومن السيستم كمان لو كانوا متسجلين فيه. */
+async function removeCustomersNow(list) {
+  const done = new Set();
+  try {
+    for (const c of list) {
+      await api(`/api/customers/${c.id}`, { method: "DELETE" });
+      cloud.queueDelete(c);
+      done.add(c.id);
+    }
+  } finally {
+    state.db.customers = state.db.customers.filter((c) => !done.has(c.id));
+    if (done.has(state.selectedCustomerId)) state.selectedCustomerId = null;
+    for (const id of done) state.picked.delete(id);
+    renderAll();
+    syncWithCloud(true);
+  }
 }
 
 function updateTxBalancePreview() {
@@ -1175,6 +1271,15 @@ function bindEvents() {
     if (cust) openCustomerModal(cust);
   });
   $("btn-delete-customer").addEventListener("click", deleteSelectedCustomer);
+  $("btn-select-mode").addEventListener("click", () => setSelectMode(true));
+  $("btn-select-cancel").addEventListener("click", () => setSelectMode(false));
+  $("btn-delete-selected").addEventListener("click", deletePickedCustomers);
+  $("select-all").addEventListener("change", (e) => {
+    const list = visibleCustomers();
+    if (e.target.checked) list.forEach((c) => state.picked.add(c.id));
+    else list.forEach((c) => state.picked.delete(c.id));
+    renderCustomersList();
+  });
   $("btn-print-slip").addEventListener("click", () => chooseSlipScope("print"));
   $("btn-export-slip-img").addEventListener("click", () => chooseSlipScope("image"));
 

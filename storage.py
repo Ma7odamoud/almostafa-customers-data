@@ -526,6 +526,10 @@ class LocalDataStore:
                     self._data["customers"].append(target)
                     by_id[cid] = target
                 target.update(fields)
+                # اتفك من السيستم (العميل اتمسح أو اتدمج هناك وعليه معاملات هنا)
+                if "sysId" in raw and raw.get("sysId") is None:
+                    target.pop("sysId", None)
+                    target.pop("sysUid", None)
                 target["updatedAt"] = now_iso
                 out.append(copy.deepcopy(target))
             if out:

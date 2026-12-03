@@ -5,5 +5,6 @@
   "results": "SELECT CONVERT(VARCHAR(36), i.msg_id) AS msg_id, i.kind, i.state, i.result, i.error FROM dbo.app_inbox i WHERE i.msg_id IN (SELECT TRY_CONVERT(UNIQUEIDENTIFIER, j.value) FROM OPENJSON(@ids) j)",
   "orders": "SELECT o.id, o.order_no, CONVERT(VARCHAR(36), o.app_msg_id) AS msg_id, o.status, o.paid, o.remaining FROM dbo.v_app_orders o WHERE o.app_msg_id IN (SELECT TRY_CONVERT(UNIQUEIDENTIFIER, j.value) FROM OPENJSON(@ids) j)",
   "fabrics": "SELECT id, sku, name, type_name, sell_price, available_cm FROM dbo.v_app_fabrics WHERE is_archived = 0 ORDER BY name",
-  "customers": "SELECT TOP 500 id, CONVERT(VARCHAR(36), uid) AS uid, app_id, name, phone, notes, measurements, jacket_notes, trouser_notes, jacket_tailor, trouser_tailor, shirt_tailor, CONVERT(VARCHAR(18), CONVERT(BINARY(8), row_ver), 1) AS rv FROM dbo.customers WHERE row_ver > CONVERT(BINARY(8), @mark, 1) ORDER BY row_ver"
+  "customers": "SELECT TOP 500 id, CONVERT(VARCHAR(36), uid) AS uid, app_id, name, phone, notes, measurements, jacket_notes, trouser_notes, jacket_tailor, trouser_tailor, shirt_tailor, CONVERT(VARCHAR(18), CONVERT(BINARY(8), row_ver), 1) AS rv FROM dbo.customers WHERE row_ver > CONVERT(BINARY(8), @mark, 1) ORDER BY row_ver",
+  "deleted": "SELECT TOP 500 row_id AS id, CONVERT(VARCHAR(18), CONVERT(BINARY(8), row_ver), 1) AS rv FROM dbo.sync_deletes WHERE tbl = 'customers' AND row_ver > CONVERT(BINARY(8), @mark, 1) ORDER BY row_ver"
 }

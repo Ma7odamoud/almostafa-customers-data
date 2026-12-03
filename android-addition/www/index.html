@@ -52,6 +52,16 @@
               autocomplete="off"
             />
           </div>
+          <div class="select-bar">
+            <button id="btn-select-mode" class="btn btn-navy-outline btn-sm" type="button">تحديد ومسح أكتر من عميل</button>
+            <div id="select-actions" class="select-actions hidden">
+              <label class="select-all"><input type="checkbox" id="select-all" /> الكل</label>
+              <span id="select-count" class="muted-text">0 محدد</span>
+              <button id="btn-delete-selected" class="btn btn-danger btn-sm" type="button" disabled>مسح المحدد</button>
+              <button id="btn-select-cancel" class="btn btn-navy-outline btn-sm" type="button">إلغاء</button>
+            </div>
+          </div>
+
           <div id="customers-list" class="customers-list"></div>
         </div>
 

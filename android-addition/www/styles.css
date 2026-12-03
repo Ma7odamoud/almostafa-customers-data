@@ -779,3 +779,11 @@ body {
 
 /* the customer form sticks its save bar to the bottom of the modal body */
 .modal-body { --cf-pad: 10px; }
+
+/* تحديد ومسح أكتر من عميل */
+.select-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; }
+.select-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+.select-actions.hidden, .select-bar .hidden { display: none; }
+.select-all { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 0.9rem; }
+.customer-item .cust-check { width: 18px; height: 18px; margin-left: 6px; accent-color: #b91c1c; flex: none; }
+.customer-item.picked { background: #fdecec; border-color: #f3b4b4; }

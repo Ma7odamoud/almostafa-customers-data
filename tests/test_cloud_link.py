@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import threading
@@ -40,13 +41,13 @@ class SharedFilesTests(unittest.TestCase):
 
     def test_statements_only_touch_the_inbox_and_the_app_views(self) -> None:
         sql = json.loads((ROOT / "web" / "cloud_sql.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(k for k in sql if not k.startswith("_")), {"ping", "send", "results", "orders", "fabrics", "customers"})
+        self.assertEqual(set(k for k in sql if not k.startswith("_")), {"ping", "send", "results", "orders", "fabrics", "customers", "deleted"})
         for name, text in sql.items():
             if name.startswith("_"):
                 continue
             upper = text.upper()
-            for word in ("DELETE", "UPDATE ", "DROP", "ALTER", "EXEC", "TRUNCATE", "MERGE"):
-                self.assertNotIn(word, upper, f"{name} فيها {word}")
+            for word in ("DELETE", "UPDATE", "DROP", "ALTER", "EXEC", "TRUNCATE", "MERGE"):
+                self.assertIsNone(re.search(rf"\b{word}\b", upper), f"{name} فيها {word}")
             if "INSERT" in upper:
                 self.assertIn("INSERT INTO DBO.APP_INBOX", upper)
 

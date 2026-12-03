@@ -408,7 +408,8 @@
 
   // ------------------------------------------------------------------ the customer screen (task 3)
   /**
-   * opts = { customer (للتعديل) , cloud, onSubmit({customer, order}), onCancel }
+   * opts = { customer (للتعديل) , cloud, onSubmit({customer, order}), onCancel,
+   *          nameTaken(name) → اسم عميل تاني بنفس الاسم أو null (مفيش عميلين بنفس الاسم) }
    * بيرسم الشاشة جوه host (عنصر فاضي جوه النافذة).
    */
   function mountCustomerForm(host, opts) {
@@ -499,7 +500,8 @@
       };
       const name = form.querySelector("#cf-name").value.trim();
       const phoneNum = form.querySelector("#cf-phone").value.trim();
-      setErr("name", name ? "" : "اكتب اسم العميل");
+      const taken = name && typeof opts.nameTaken === "function" ? opts.nameTaken(name) : null;
+      setErr("name", !name ? "اكتب اسم العميل" : taken ? `فيه عميل متسجل بالاسم ده: «${taken}». افتحه من القائمة، أو فرّق الاسم (مثلاً زوّد اسم الأب).` : "");
       setErr("phone", phoneNum && !/^[\d\s-]{6,15}$/.test(phoneNum) ? "رقم الموبايل لازم يكون أرقام بس" : "");
       const measurements = {};
       form.querySelectorAll("[data-meas]").forEach((i) => (measurements[i.dataset.meas] = i.value.trim()));
