@@ -167,6 +167,9 @@ public class CloudSqlPlugin extends Plugin {
         Properties props = new Properties();
         props.setProperty("user", user);
         props.setProperty("password", decrypt(stored));
+        // jTDS keeps big results in temp files; on Android the default temp folder may not exist,
+        // which fails every login with "The BUFFERDIR connection property is invalid"
+        props.setProperty("bufferDir", getContext().getCacheDir().getAbsolutePath());
         JSONArray results = new JSONArray();
         try (Connection conn = DriverManager.getConnection(jdbcUrl(server, database), props)) {
             for (int i = 0; i < sqls.size(); i++) {
@@ -304,11 +307,17 @@ public class CloudSqlPlugin extends Plugin {
     private static String friendly(Exception ex) {
         String msg = String.valueOf(ex.getMessage());
         String low = msg.toLowerCase();
+        // the driver's own words, so a photo of the screen tells the exact reason
+        StringBuilder why = new StringBuilder(ex.getClass().getSimpleName()).append(": ").append(msg);
+        for (Throwable t = ex.getCause(); t != null && why.length() < 400; t = t.getCause()) why.append(" ← ").append(t);
+        String detail = why.length() > 400 ? why.substring(0, 400) : why.toString();
         if (low.contains("login failed")) return "اسم المستخدم أو كلمة السر غلط.";
-        if (low.contains("unknown host") || low.contains("unable to resolve") || low.contains("network error") || low.contains("connect") || low.contains("timed out"))
-            return "مفيش اتصال بالسيرفر دلوقتي. اتأكد من النت، وهيتبعت لوحده أول ما يرجع.";
         if (low.contains("cannot open database")) return "اسم القاعدة غلط أو المستخدم مالوش صلاحية عليها.";
-        return "حصلت مشكلة في الاتصال بالسيستم: " + (msg.length() > 200 ? msg.substring(0, 200) : msg);
+        if (low.contains("unknown host") || low.contains("unable to resolve"))
+            return "عنوان السيرفر مش معروف. راجع «عنوان السيرفر» أو النت.\n(" + detail + ")";
+        if (low.contains("network error") || low.contains("connect") || low.contains("timed out") || low.contains("ssl") || low.contains("handshake"))
+            return "مفيش اتصال بالسيرفر دلوقتي. اتأكد من النت، وهيتبعت لوحده أول ما يرجع.\n(" + detail + ")";
+        return "حصلت مشكلة في الاتصال بالسيستم: " + detail;
     }
 
     private static class CloudError extends Exception {
