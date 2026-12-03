@@ -68,13 +68,11 @@ jobs:
           fi
           grep -n 'almostafa' "$MANIFEST"
 
+      # أيقونة التطبيق: لوجو المصطفى (كل المقاسات، والأيقونة المتغيرة الشكل في أندرويد ٨ وأحدث)
       - name: App icon
         run: |
-          for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
-            mkdir -p "android/app/src/main/res/$dir"
-            cp www/logo.png "android/app/src/main/res/$dir/ic_launcher.png"
-            cp www/logo.png "android/app/src/main/res/$dir/ic_launcher_round.png"
-          done
+          cp -r icon/res/. android/app/src/main/res/
+          ls android/app/src/main/res/mipmap-anydpi-v26
 
       # نفس مفتاح التوقيع كل مرة، عشان النسخة الجديدة تتثبت فوق القديمة من غير ما تمسحها
       - name: Fixed signing key
