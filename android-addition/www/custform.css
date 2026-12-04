@@ -1,65 +1,87 @@
-/* المصطفي — شاشة إضافة عميل / طلب جديد (نفس الملف في web و android-addition/www) */
-.cf-form { display: flex; flex-direction: column; gap: 18px; }
-.cf-section { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; }
-.cf-section-title { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 1.08rem; font-weight: 800; color: var(--navy); }
-details.cf-section > summary { cursor: pointer; margin: 0; list-style: none; }
+/* المصطفي — شاشة إضافة عميل / طلب جديد (نفس الملف في web و android-addition/www)
+   مضغوطة عشان أغلب المقاسات تبان في شاشة واحدة على الموبايل. */
+.cf-form { display: flex; flex-direction: column; gap: 12px; }
+.cf-section { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(14, 26, 43, 0.04); }
+.cf-section-title { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 1rem; font-weight: 800; color: var(--navy); }
+.cf-optional { font-size: 0.82rem; font-weight: 500; color: var(--muted); }
+details.cf-section > summary { cursor: pointer; margin: 0; list-style: none; min-height: 44px; }
 details.cf-section > summary::-webkit-details-marker { display: none; }
-details.cf-section > summary::after { content: "▾"; margin-inline-start: auto; color: var(--muted); }
-details.cf-section[open] > summary { margin-bottom: 14px; }
-.cf-step { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--gold); color: var(--navy); font-size: 0.95rem; flex: none; }
-.cf-group-title { margin: 4px 0 10px; font-size: 0.98rem; font-weight: 700; color: var(--navy); border-inline-start: 4px solid var(--gold); padding-inline-start: 8px; }
-.cf-meas-group + .cf-meas-group { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--border); }
-.cf-grid { display: grid; gap: 14px; }
+details.cf-section > summary::after {
+  content: ""; margin-inline-start: auto; width: 10px; height: 10px; flex: none;
+  border-inline-end: 2.5px solid var(--muted); border-bottom: 2.5px solid var(--muted);
+  transform: rotate(45deg) translateY(-3px); transition: transform 0.18s ease;
+}
+details.cf-section[open] > summary { margin-bottom: 10px; }
+details.cf-section[open] > summary::after { transform: rotate(-135deg) translateY(-1px); }
+.cf-step { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; background: var(--gold); color: var(--navy); font-size: 0.9rem; flex: none; }
+.cf-group-title { margin: 0 0 8px; font-size: 0.95rem; font-weight: 800; color: var(--navy); border-inline-start: 4px solid var(--gold); padding-inline-start: 8px; line-height: 1.2; }
+.cf-meas-group + .cf-meas-group { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.cf-grid { display: grid; gap: 10px; }
 .cf-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cf-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.cf-grid-meas { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 12px; }
-.cf-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.cf-field + .cf-field { margin-top: 0; }
-.cf-section > .cf-field, .cf-meas-group > .cf-field, .cf-item > .cf-field, .cf-summary > .cf-grid + .cf-grid { margin-top: 12px; }
-.cf-field label { font-weight: 700; font-size: 0.92rem; color: var(--text); }
+.cf-grid-meas { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; margin-bottom: 8px; }
+.cf-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cf-section > .cf-field, .cf-meas-group > .cf-field, .cf-item > .cf-field, .cf-summary > .cf-grid + .cf-grid { margin-top: 10px; }
+.cf-meas-group > .cf-field { margin-top: 0; }
+.cf-field label { font-weight: 700; font-size: 0.9rem; color: var(--text); line-height: 1.25; }
 .cf-field input, .cf-field select, .cf-field textarea, .cf-field output {
-  width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font: inherit; font-size: 1rem; background: #fff; color: var(--text);
+  width: 100%; min-height: 46px; padding: 9px 12px; border: 1.5px solid var(--border); border-radius: 10px;
+  font: inherit; font-size: 1.05rem; background: #fff; color: var(--text);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.cf-field output { background: var(--bg); font-weight: 800; color: var(--navy); }
-.cf-field input:focus, .cf-field select:focus, .cf-field textarea:focus { outline: 2px solid var(--gold); outline-offset: 0; border-color: var(--gold); }
-.cf-meas input { text-align: center; font-weight: 700; }
+.cf-field textarea { min-height: 0; height: auto; resize: vertical; line-height: 1.4; padding: 8px 12px; }
+.cf-field output { display: flex; align-items: center; background: var(--bg); font-weight: 800; color: var(--navy); }
+.cf-field input:focus, .cf-field select:focus, .cf-field textarea:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold-soft); }
+.cf-field input::placeholder, .cf-field textarea::placeholder { color: #98a2b3; }
+.cf-meas input { text-align: center; font-weight: 800; font-size: 1.15rem; padding: 8px 4px; color: var(--navy); }
+.cf-meas label { text-align: center; font-size: 0.88rem; }
 .cf-phone { display: flex; gap: 8px; }
-.cf-phone .cf-code { width: 84px; flex: none; text-align: center; }
+.cf-phone .cf-code { width: 76px; flex: none; text-align: center; }
 .cf-req { color: var(--danger); font-weight: 800; }
-.cf-hint { margin: 0; font-size: 0.86rem; color: var(--muted); }
-.cf-legend { margin-bottom: -6px; }
-.cf-err { color: var(--danger); font-size: 0.86rem; font-weight: 700; min-height: 0; }
+.cf-hint { margin: 0; font-size: 0.88rem; color: var(--muted); }
+.cf-legend { margin-bottom: -4px; }
+.cf-err { color: var(--danger); font-size: 0.88rem; font-weight: 700; }
 .cf-err:empty { display: none; }
 .cf-error-summary { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger); border-radius: 10px; padding: 10px 14px; font-weight: 700; }
-.cf-items { display: flex; flex-direction: column; gap: 14px; margin: 12px 0; }
-.cf-item { border: 1px solid var(--border); border-inline-start: 4px solid var(--gold); border-radius: 10px; padding: 14px; background: #fffdf7; display: flex; flex-direction: column; gap: 12px; }
+.cf-items { display: flex; flex-direction: column; gap: 12px; margin: 10px 0; }
+.cf-item { border: 1px solid var(--border); border-inline-start: 4px solid var(--gold); border-radius: 12px; padding: 12px; background: #fffdf7; display: flex; flex-direction: column; gap: 10px; }
 .cf-item.cf-invalid { border-color: var(--danger); border-inline-start-color: var(--danger); }
 .cf-item > .cf-field { margin-top: 0; }
 .cf-item-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cf-item-title { font-size: 1rem; color: var(--navy); }
 .cf-seg { display: flex; gap: 8px; flex-wrap: wrap; }
-.cf-seg label { display: flex; align-items: center; gap: 6px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: #fff; font-weight: 700; cursor: pointer; }
+.cf-seg label { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 8px 12px; border: 1.5px solid var(--border); border-radius: 10px; background: #fff; font-weight: 700; cursor: pointer; }
 .cf-seg label:has(input:checked) { border-color: var(--gold); background: var(--gold-soft); }
-.cf-seg input { width: auto; margin: 0; }
+.cf-seg input { width: auto; min-height: 0; margin: 0; accent-color: var(--gold); }
 .cf-fabric-filter { margin-bottom: 2px; }
-.cf-add-item { width: 100%; padding: 12px; font-size: 1rem; font-weight: 800; }
-.cf-summary { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
-.cf-actions { position: sticky; bottom: calc(-1 * var(--cf-pad, 18px)); margin-bottom: calc(-1 * var(--cf-pad, 18px)); display: flex; gap: 10px; padding: 12px 0 var(--cf-pad, 18px); background: var(--card); border-top: 1px solid var(--border); box-shadow: 0 -8px 12px -10px rgba(14, 26, 43, 0.25); z-index: 2; }
-.cf-actions .cf-save { flex: 1; padding: 12px; font-size: 1.05rem; font-weight: 800; }
-.cf-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
+.cf-add-item { width: 100%; min-height: 48px; font-size: 1rem; font-weight: 800; }
+.cf-summary { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.cf-actions {
+  position: sticky; bottom: calc(-1 * var(--cf-pad, 14px)); margin: 0 calc(-1 * var(--cf-pad, 14px)) calc(-1 * var(--cf-pad, 14px));
+  display: flex; gap: 10px; padding: 10px var(--cf-pad, 14px) calc(var(--cf-pad, 14px) + env(safe-area-inset-bottom, 0px));
+  background: rgba(255, 255, 255, 0.96); border-top: 1px solid var(--border); box-shadow: 0 -6px 16px -10px rgba(14, 26, 43, 0.3); z-index: 2;
+}
+.cf-actions .cf-save { flex: 1; min-height: 54px; font-size: 1.15rem; font-weight: 800; border-radius: 14px; }
+.cf-actions .cf-cancel { min-height: 54px; min-width: 88px; border-radius: 14px; }
+.cf-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
 .cf-badge.good { background: #ecfdf3; color: var(--success); }
 .cf-badge.wait { background: var(--gold-soft); color: #7a5d00; }
 .cf-badge.bad { background: var(--danger-bg); color: var(--danger); }
 .cf-sync-line { font-size: 0.85rem; color: var(--muted); }
+@media (min-width: 900px) {
+  .cf-grid-meas { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
 @media (max-width: 640px) {
-  .cf-section { padding: 14px 12px; }
+  .cf-section { padding: 10px 10px 12px; }
   .cf-grid-2, .cf-grid-3 { grid-template-columns: 1fr; }
-  .cf-grid-meas { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cf-grid { gap: 8px; }
+  .cf-grid-meas { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 }
 
 /* حالة الربط مع السيستم */
 .system-pill { cursor: pointer; border: none; font: inherit; }
 .system-pill.pill-warn { background: var(--gold-soft); color: #7a5d00; }
+.sys-status { margin-top: 12px; }
 .sys-status p { margin: 4px 0; }
 .sys-rejected { margin-top: 12px; display: grid; gap: 6px; justify-items: start; }
 .sys-rejected .cf-badge { white-space: normal; }

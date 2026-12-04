@@ -78,9 +78,11 @@ function combinePhone(code, num) {
   return `${c}${cleanNum}`;
 }
 
-function showToast(msg) {
+function showToast(msg, kind) {
   const el = $("toast");
-  el.textContent = msg;
+  const isError = kind === "error";
+  el.innerHTML = `<span class="toast-ic">${isError ? "!" : "✓"}</span><span>${escapeHtml(msg)}</span>`;
+  el.classList.toggle("toast-error", isError);
   el.classList.remove("hidden");
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => el.classList.add("hidden"), 3200);
@@ -275,7 +277,7 @@ function renderCustomersList() {
 
   const container = $("customers-list");
   if (filtered.length === 0) {
-    container.innerHTML = `<div class="muted-text" style="text-align:center;padding:24px;">لا يوجد عملاء مطابقون للبحث.</div>`;
+    container.innerHTML = `<div class="muted-text" style="text-align:center;padding:24px;">${customers.length ? "مفيش عميل بالاسم أو الرقم ده." : "لسه مفيش عملاء. دوس «عميل جديد»."}</div>`;
     return;
   }
 
@@ -284,19 +286,25 @@ function renderCustomersList() {
       const { balance } = getCustomerTotals(c);
       const isActive = c.id === state.selectedCustomerId ? "active" : "";
       const waUrl = buildWhatsAppUrl(c.phone);
-      const waBtn = waUrl
-        ? `<button class="btn-wa-mini" data-wa-url="${escapeHtml(waUrl)}" title="واتساب">واتساب</button>`
+      const picked = state.picked.has(c.id);
+      const waBtn = waUrl && !state.selectMode
+        ? `<button class="wa-round" data-wa-url="${escapeHtml(waUrl)}" title="واتساب" aria-label="واتساب"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.4.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.5-.3z"/></svg></button>`
         : "";
+      const initial = escapeHtml(String(c.name || "؟").trim().charAt(0) || "؟");
+      const money = balance > 0
+        ? `<span class="bal-chip due">المتبقي ${formatMoney(balance)}</span>`
+        : `<span class="bal-chip clear">خالص</span>`;
       return `
-        <div class="customer-item ${isActive} ${state.picked.has(c.id) ? "picked" : ""}" data-id="${c.id}">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-            <div class="customer-item-name" style="display:flex;align-items:center;">${state.selectMode ? `<input type="checkbox" class="cust-check" ${state.picked.has(c.id) ? "checked" : ""} aria-label="تحديد ${escapeHtml(c.name)}" />` : ""}${escapeHtml(c.name)}</div>
-            ${waBtn}
+        <div class="customer-item ${isActive} ${picked ? "picked" : ""}" data-id="${c.id}">
+          <div class="cust-avatar">${picked ? "✓" : initial}</div>
+          <div class="cust-main">
+            <div class="customer-item-name">${escapeHtml(c.name)}</div>
+            <div class="customer-item-meta">
+              ${c.phone ? `<span dir="ltr">${escapeHtml(c.phone)}</span>` : `<span>من غير تليفون</span>`}
+              ${money}
+            </div>
           </div>
-          <div class="customer-item-meta">
-            <span dir="ltr">${escapeHtml(c.phone || "بدون هاتف")}</span>
-            <span>المتبقي: ${formatMoney(balance)}</span>
-          </div>
+          ${waBtn}
         </div>
       `;
     })
@@ -387,9 +395,9 @@ function renderSelectedCustomer() {
       .join("");
 
   $("detail-measurements").innerHTML = `
-    <div style="grid-column:1/-1;font-weight:700;color:var(--navy);margin-top:4px;">الجاكيت</div>
+    <div class="meas-group-title">الجاكيت</div>
     ${renderMeasCards(JACKET_MEASUREMENTS)}
-    <div style="grid-column:1/-1;font-weight:700;color:var(--navy);margin-top:10px;">البنطلون</div>
+    <div class="meas-group-title">البنطلون</div>
     ${renderMeasCards(TROUSER_MEASUREMENTS)}
   `;
 

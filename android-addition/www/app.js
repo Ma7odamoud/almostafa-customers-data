@@ -97,12 +97,16 @@ function touchSyncMeta(ts) {
   state.db.syncMeta.deletedTransactions = state.db.syncMeta.deletedTransactions || {};
 }
 
-function showToast(msg) {
+const icon = (name) => `<svg class="ic"><use href="#i-${name}" /></svg>`;
+
+function showToast(msg, kind) {
   const el = $("toast");
-  el.textContent = msg;
+  const isError = kind === "error";
+  el.innerHTML = `<span class="toast-ic">${isError ? "!" : "✓"}</span><span>${escapeHtml(msg)}</span>`;
+  el.classList.toggle("toast-error", isError);
   el.classList.remove("hidden");
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.add("hidden"), 3000);
+  showToast._t = setTimeout(() => el.classList.add("hidden"), 3200);
 }
 
 function showErrorBanner(msg) {
@@ -225,12 +229,12 @@ function renderSelectBar(filtered) {
   // اللي اتمسح أو اختفى من القائمة ما يفضلش متحدد
   const ids = new Set((state.db.customers || []).map((c) => c.id));
   for (const id of [...state.picked]) if (!ids.has(id)) state.picked.delete(id);
-  $("btn-select-mode").classList.toggle("hidden", state.selectMode);
   $("select-actions").classList.toggle("hidden", !state.selectMode);
+  document.body.classList.toggle("selecting", state.selectMode);
   const n = state.picked.size;
   $("select-count").textContent = `${n} محدد`;
   $("btn-delete-selected").disabled = n === 0;
-  $("btn-delete-selected").textContent = n ? `مسح المحدد (${n})` : "مسح المحدد";
+  $("btn-delete-selected").innerHTML = `${icon("trash")}<span>مسح</span>`;
   const here = filtered.filter((c) => state.picked.has(c.id)).length;
   const all = $("select-all");
   all.checked = filtered.length > 0 && here === filtered.length;
@@ -253,7 +257,9 @@ function renderCustomersList() {
 
   const container = $("customers-list");
   if (filtered.length === 0) {
-    container.innerHTML = `<p class="muted-text" style="text-align:center;padding:20px;">لا يوجد عملاء مطابقون للبحث.</p>`;
+    container.innerHTML = customers.length
+      ? `<div class="empty-state"><p>مفيش عميل بالاسم أو الرقم ده.</p></div>`
+      : `<div class="empty-state"><p>لسه مفيش عملاء.</p><button class="btn btn-gold btn-lg" type="button" data-empty-add>${icon("plus")}<span>ضيف أول عميل</span></button></div>`;
     return;
   }
 
@@ -261,45 +267,109 @@ function renderCustomersList() {
     .map((c) => {
       const { balance } = getCustomerTotals(c);
       const waUrl = buildWhatsAppUrl(c.phone);
-      const waBtn = waUrl
-        ? `<button class="btn-wa-mini" data-wa-url="${escapeHtml(waUrl)}">واتساب</button>`
+      const picked = state.picked.has(c.id);
+      const initial = escapeHtml(String(c.name || "؟").trim().charAt(0) || "؟");
+      const money = balance > 0
+        ? `<span class="bal-chip due">المتبقي ${formatMoney(balance)}</span>`
+        : `<span class="bal-chip clear">خالص</span>`;
+      const waBtn = waUrl && !state.selectMode
+        ? `<button class="wa-round" type="button" data-wa-url="${escapeHtml(waUrl)}" aria-label="واتساب ${escapeHtml(c.name)}">${icon("wa")}</button>`
         : "";
       return `
-        <div class="customer-item ${state.picked.has(c.id) ? "picked" : ""}" data-id="${c.id}">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-            <div class="customer-item-name" style="display:flex;align-items:center;">${state.selectMode ? `<input type="checkbox" class="cust-check" ${state.picked.has(c.id) ? "checked" : ""} aria-label="تحديد ${escapeHtml(c.name)}" />` : ""}${escapeHtml(c.name)}</div>
-            ${waBtn}
+        <div class="customer-item ${picked ? "picked" : ""}" data-id="${c.id}" role="button" tabindex="0">
+          <div class="cust-avatar">${picked ? "✓" : initial}</div>
+          <div class="cust-main">
+            <div class="customer-item-name">${escapeHtml(c.name)}</div>
+            <div class="customer-item-meta">
+              ${c.phone ? `<span dir="ltr" class="cust-phone">${escapeHtml(c.phone)}</span>` : `<span>من غير تليفون</span>`}
+              ${money}
+            </div>
           </div>
-          <div class="customer-item-meta">
-            <span dir="ltr">${escapeHtml(c.phone || "بدون هاتف")}</span>
-            <span>المتبقي: ${formatMoney(balance)}</span>
-          </div>
+          ${waBtn}
         </div>
       `;
     })
     .join("");
+}
 
-  container.querySelectorAll("[data-wa-url]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      window.open(btn.dataset.waUrl, "_blank");
-    });
-  });
+function openCustomerDetail(id) {
+  state.selectedCustomerId = id;
+  renderSelectedCustomer();
+  $("mobile-customers-list-view").classList.add("hidden");
+  $("mobile-customer-detail-view").classList.remove("hidden");
+  window.scrollTo(0, 0);
+}
 
-  container.querySelectorAll(".customer-item").forEach((el) => {
-    el.addEventListener("click", () => {
-      if (state.selectMode) {
-        const id = Number(el.dataset.id);
-        if (state.picked.has(id)) state.picked.delete(id);
-        else state.picked.add(id);
-        renderCustomersList();
-        return;
+function togglePicked(id) {
+  if (state.picked.has(id)) state.picked.delete(id);
+  else state.picked.add(id);
+  if (state.picked.size === 0) setSelectMode(false);
+  else renderCustomersList();
+}
+
+/** الضغط على العميل يفتحه، والضغط المطوّل يبدأ التحديد (زي واتساب). */
+function bindCustomerListGestures() {
+  const container = $("customers-list");
+  let timer = null;
+  let startX = 0;
+  let startY = 0;
+  let suppressClickUntil = 0;
+  const release = () => {
+    clearTimeout(timer);
+    timer = null;
+    container.querySelectorAll(".pressing").forEach((el) => el.classList.remove("pressing"));
+  };
+  container.addEventListener("pointerdown", (e) => {
+    const item = e.target.closest(".customer-item");
+    if (!item || e.target.closest("[data-wa-url]")) return;
+    release();
+    startX = e.clientX;
+    startY = e.clientY;
+    item.classList.add("pressing");
+    timer = setTimeout(() => {
+      timer = null;
+      item.classList.remove("pressing");
+      suppressClickUntil = Date.now() + 700;
+      if (navigator.vibrate) navigator.vibrate(30);
+      if (!state.selectMode) {
+        state.selectMode = true;
+        state.picked.clear();
       }
-      state.selectedCustomerId = Number(el.dataset.id);
-      renderSelectedCustomer();
-      $("mobile-customers-list-view").classList.add("hidden");
-      $("mobile-customer-detail-view").classList.remove("hidden");
-    });
+      state.picked.add(Number(item.dataset.id));
+      renderCustomersList();
+    }, 550);
+  });
+  container.addEventListener("pointermove", (e) => {
+    if (timer && (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10)) release();
+  });
+  container.addEventListener("pointerup", release);
+  container.addEventListener("pointercancel", release);
+  container.addEventListener("pointerleave", release);
+  container.addEventListener("contextmenu", (e) => {
+    if (e.target.closest(".customer-item")) e.preventDefault();
+  });
+  container.addEventListener("click", (e) => {
+    if (Date.now() < suppressClickUntil) return;
+    if (e.target.closest("[data-empty-add]")) {
+      openCustomerModal(null);
+      return;
+    }
+    const wa = e.target.closest("[data-wa-url]");
+    if (wa) {
+      e.stopPropagation();
+      window.open(wa.dataset.waUrl, "_blank");
+      return;
+    }
+    const item = e.target.closest(".customer-item");
+    if (!item) return;
+    const id = Number(item.dataset.id);
+    if (state.selectMode) togglePicked(id);
+    else openCustomerDetail(id);
+  });
+  container.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const item = e.target.closest(".customer-item");
+    if (item && !state.selectMode) openCustomerDetail(Number(item.dataset.id));
   });
 }
 
@@ -314,12 +384,12 @@ function renderSelectedCustomer() {
   }
 
   $("detail-name").textContent = customer.name;
-  $("detail-phone").textContent = customer.phone ? `الهاتف: ${customer.phone}` : "بدون هاتف";
-  $("detail-created").textContent = `أضيف: ${customer.createdAt || "-"}`;
+  $("detail-phone").textContent = customer.phone ? customer.phone : "من غير تليفون";
+  $("detail-created").textContent = `اتضاف: ${customer.createdAt || "-"}`;
 
   const delivEl = $("detail-delivery");
   if (customer.deliveryDate) {
-    delivEl.textContent = `معاد التسليم: ${customer.deliveryDate}`;
+    delivEl.textContent = `التسليم: ${customer.deliveryDate}`;
     delivEl.classList.remove("hidden");
   } else {
     delivEl.classList.add("hidden");
@@ -331,7 +401,7 @@ function renderSelectedCustomer() {
   if (customer.shirtTailor) tailorParts.push(`ترزي القميص: ${customer.shirtTailor}`);
   const tailorsEl = $("detail-tailors");
   if (tailorParts.length > 0) {
-    tailorsEl.textContent = tailorParts.join(" | ");
+    tailorsEl.textContent = tailorParts.join(" • ");
     tailorsEl.classList.remove("hidden");
   } else {
     tailorsEl.classList.add("hidden");
@@ -346,24 +416,26 @@ function renderSelectedCustomer() {
   $("cust-stat-total").textContent = formatMoney(totals.total);
   $("cust-stat-paid").textContent = formatMoney(totals.paid);
   $("cust-stat-balance").textContent = formatMoney(totals.balance);
+  $("cust-stat-balance").classList.toggle("is-clear", totals.balance <= 0);
 
   const renderMeasCards = (list) =>
     list
       .map(([key, label]) => {
-        const val = (customer.measurements && customer.measurements[key]) || "-";
+        const raw = customer.measurements && customer.measurements[key];
+        const val = raw ? escapeHtml(raw) : `<span class="meas-empty">—</span>`;
         return `
       <div class="meas-card">
         <div class="meas-label">${escapeHtml(label)}</div>
-        <div class="meas-val">${escapeHtml(val)}</div>
+        <div class="meas-val">${val}</div>
       </div>
     `;
       })
       .join("");
 
   $("detail-measurements").innerHTML = `
-    <div style="grid-column:1/-1;font-weight:700;color:var(--navy);margin-top:4px;">الجاكيت</div>
+    <div class="meas-group-title">الجاكيت</div>
     ${renderMeasCards(JACKET_MEASUREMENTS)}
-    <div style="grid-column:1/-1;font-weight:700;color:var(--navy);margin-top:10px;">البنطلون</div>
+    <div class="meas-group-title">البنطلون</div>
     ${renderMeasCards(TROUSER_MEASUREMENTS)}
   `;
 
@@ -384,7 +456,7 @@ function renderSelectedCustomer() {
 
   const box = $("customer-tx-cards");
   if (txs.length === 0) {
-    box.innerHTML = `<p class="muted-text" style="text-align:center;">لا توجد معاملات مسجلة.</p>`;
+    box.innerHTML = `<p class="empty-line">لسه مفيش طلبات للعميل ده.</p>`;
     return;
   }
 
@@ -394,22 +466,23 @@ function renderSelectedCustomer() {
       return `
         <div class="tx-card">
           <div class="tx-card-top">
-            <span>${escapeHtml(tx.item)}</span>
-            <span>${escapeHtml(tx.date)}</span>
+            <span class="tx-item">${escapeHtml(tx.item)}</span>
+            <span class="tx-date">${escapeHtml(tx.date)}</span>
           </div>
           <div class="tx-card-sub">
-            القماش: ${escapeHtml(tx.fabric || "-")} | الأمتار: ${escapeHtml(tx.meters || "-")}
-            ${tx.note ? `<br/>ملاحظة: ${escapeHtml(tx.note)}` : ""}
-            ${systemBadge(tx) ? `<br/>${systemBadge(tx)}` : ""}
+            ${tx.fabric ? `<span>القماش: ${escapeHtml(tx.fabric)}</span>` : ""}
+            ${tx.meters ? `<span>${escapeHtml(tx.meters)} متر</span>` : ""}
+            ${tx.note ? `<span>ملاحظة: ${escapeHtml(tx.note)}</span>` : ""}
+            ${systemBadge(tx)}
           </div>
           <div class="tx-card-money">
-            <span>الإجمالي: <strong>${formatMoney(tx.total)}</strong></span>
-            <span>المدفوع: <strong class="text-success">${formatMoney(tx.paid)}</strong></span>
-            <span>المتبقي: <strong class="text-gold">${formatMoney(bal)}</strong></span>
+            <span>الإجمالي<strong>${formatMoney(tx.total)}</strong></span>
+            <span>المدفوع<strong class="text-success">${formatMoney(tx.paid)}</strong></span>
+            <span>المتبقي<strong class="${bal > 0 ? "text-gold" : ""}">${formatMoney(bal)}</strong></span>
           </div>
           <div class="tx-card-actions">
-            <button class="btn btn-navy-outline btn-sm" data-edit-tx="${tx.id}">تعديل</button>
-            <button class="btn btn-danger-outline btn-sm" data-del-tx="${tx.id}">حذف</button>
+            <button class="btn btn-navy-outline btn-sm" data-edit-tx="${tx.id}">${icon("edit")}<span>تعديل</span></button>
+            <button class="btn btn-danger-outline btn-sm" data-del-tx="${tx.id}">${icon("trash")}<span>حذف</span></button>
           </div>
         </div>
       `;
@@ -459,7 +532,7 @@ function renderGlobalTransactions() {
 
   const box = $("global-tx-cards");
   if (rows.length === 0) {
-    box.innerHTML = `<p class="muted-text" style="text-align:center;">لا توجد معاملات مطابقة.</p>`;
+    box.innerHTML = `<p class="empty-line">مفيش معاملات.</p>`;
     return;
   }
 
@@ -468,17 +541,18 @@ function renderGlobalTransactions() {
       ({ customer, tx, balance }) => `
       <div class="tx-card">
         <div class="tx-card-top">
-          <a href="#" data-jump-cust="${customer.id}">${escapeHtml(customer.name)}</a>
-          <span>${escapeHtml(tx.date)}</span>
+          <a href="#" class="tx-cust-link" data-jump-cust="${customer.id}">${escapeHtml(customer.name)} ${icon("back")}</a>
+          <span class="tx-date">${escapeHtml(tx.date)}</span>
         </div>
         <div class="tx-card-sub">
-          ${escapeHtml(tx.item)} | ${escapeHtml(tx.fabric || "-")} (${escapeHtml(tx.meters || "-")} م)
-          ${customer.phone ? `| ${escapeHtml(customer.phone)}` : ""}
+          <span class="tx-item">${escapeHtml(tx.item)}</span>
+          ${tx.fabric ? `<span>${escapeHtml(tx.fabric)}</span>` : ""}
+          ${tx.meters ? `<span>${escapeHtml(tx.meters)} متر</span>` : ""}
         </div>
         <div class="tx-card-money">
-          <span>الإجمالي: <strong>${formatMoney(tx.total)}</strong></span>
-          <span>المدفوع: <strong class="text-success">${formatMoney(tx.paid)}</strong></span>
-          <span>المتبقي: <strong class="text-gold">${formatMoney(balance)}</strong></span>
+          <span>الإجمالي<strong>${formatMoney(tx.total)}</strong></span>
+          <span>المدفوع<strong class="text-success">${formatMoney(tx.paid)}</strong></span>
+          <span>المتبقي<strong class="${balance > 0 ? "text-gold" : ""}">${formatMoney(balance)}</strong></span>
         </div>
       </div>
     `
@@ -488,11 +562,8 @@ function renderGlobalTransactions() {
   box.querySelectorAll("[data-jump-cust]").forEach((link) => {
     link.addEventListener("click", (e) => {
       e.preventDefault();
-      state.selectedCustomerId = Number(link.dataset.jumpCust);
       switchTab("customers");
-      renderSelectedCustomer();
-      $("mobile-customers-list-view").classList.add("hidden");
-      $("mobile-customer-detail-view").classList.remove("hidden");
+      openCustomerDetail(Number(link.dataset.jumpCust));
     });
   });
 }
@@ -510,6 +581,8 @@ function switchTab(tabName) {
   document.querySelectorAll(".tab-panel").forEach((p) => {
     p.classList.toggle("active", p.id === `tab-${tabName}`);
   });
+  if (tabName !== "customers" && state.selectMode) setSelectMode(false);
+  window.scrollTo(0, 0);
 }
 
 // ------------------------------------------------------------------ الربط مع السيستم (اتصال مباشر بالقاعدة)
@@ -716,13 +789,10 @@ async function saveCustomerForm(existing, data) {
   await persistLocalAndSync();
   if (visitId) cloud.queueOrder(customer, data.order, visitId);
   else cloud.queueCustomer(customer);
-  showToast(existing ? "تم تحديث بيانات العميل." : data.order ? "تمت إضافة العميل وطلبه، وهيتبعت للسيستم." : "تمت إضافة العميل.");
+  showToast(existing ? "تم حفظ التعديلات" : data.order ? "تم حفظ العميل وطلبه" : "تم حفظ العميل");
   closeModal("modal-customer");
   renderAll();
-  if (state.selectedCustomerId) {
-    $("mobile-customers-list-view").classList.add("hidden");
-    $("mobile-customer-detail-view").classList.remove("hidden");
-  }
+  if (state.selectedCustomerId) openCustomerDetail(state.selectedCustomerId);
 }
 
 function openOrderModal(customerId) {
@@ -740,7 +810,7 @@ function openOrderModal(customerId) {
       cloud.queueOrder(customer, order, visitId);
       closeModal("modal-order");
       renderAll();
-      showToast("تم حفظ الطلب، وهيتبعت للسيستم.");
+      showToast("تم حفظ الطلب");
     },
   });
   openModal("modal-order");
@@ -752,8 +822,8 @@ async function deletePickedCustomers() {
   const names = list.slice(0, 6).map((c) => `«${c.name}»`).join("، ") + (list.length > 6 ? ` و${list.length - 6} غيرهم` : "");
   const linked = list.filter((c) => c.sysId || c.sysUid).length;
   const ok = await confirmDialog(
-    `مسح ${list.length} عميل`,
-    `هتمسح ${names} وكل معاملاتهم. ${linked ? "اللي متسجل منهم في السيستم هيتمسح من هناك كمان، إلا لو عليه طلبات. " : ""}لا يمكن التراجع عن هذا الإجراء.`
+    list.length === 1 ? "مسح عميل" : `مسح ${list.length} عملاء`,
+    `هتمسح ${names} وكل معاملاتهم. ${linked ? "اللي متسجل منهم في السيستم هيتمسح من هناك كمان، إلا لو عليه طلبات. " : ""}المسح مينفعش يترجع.`
   );
   if (!ok) return;
   try {
@@ -769,13 +839,14 @@ async function deleteSelectedCustomer() {
   const customer = state.db.customers.find((c) => c.id === state.selectedCustomerId);
   if (!customer) return;
   const ok = await confirmDialog(
-    "تأكيد حذف العميل",
-    `هل أنت متأكد من حذف العميل «${customer.name}» وجميع معاملاته؟`
+    "حذف العميل",
+    `متأكد إنك عايز تمسح «${customer.name}» وكل معاملاته؟ المسح مينفعش يترجع.`
   );
   if (!ok) return;
 
   await removeCustomersNow([customer]);
-  showToast("تم حذف العميل.");
+  showToast("تم حذف العميل");
+  showCustomersList();
 }
 
 /** يمسح العملاء من الموبايل، ومن السيستم كمان لو كانوا متسجلين فيه. */
@@ -869,7 +940,7 @@ async function saveTxForm(e) {
 }
 
 async function deleteTransaction(txId) {
-  const ok = await confirmDialog("تأكيد الحذف", "هل أنت متأكد من حذف هذه المعاملة؟");
+  const ok = await confirmDialog("حذف المعاملة", "متأكد إنك عايز تمسح المعاملة دي؟");
   if (!ok) return;
 
   const ts = nowIso();
@@ -1228,7 +1299,10 @@ async function handleGdriveRestoreList() {
 
 function bindEvents() {
   document.querySelectorAll(".bottom-nav .nav-btn").forEach((btn) => {
-    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    btn.addEventListener("click", () => {
+      switchTab(btn.dataset.tab);
+      if (btn.dataset.tab === "customers") showCustomersList();
+    });
   });
   document.querySelectorAll("[data-close]").forEach((btn) => {
     btn.addEventListener("click", () => closeModal(btn.dataset.close));
@@ -1236,15 +1310,12 @@ function bindEvents() {
   $("error-banner-close").addEventListener("click", hideErrorBanner);
 
   $("customer-search").addEventListener("input", renderCustomersList);
+  bindCustomerListGestures();
   $("global-tx-search").addEventListener("input", renderGlobalTransactions);
   $("global-tx-type").addEventListener("change", renderGlobalTransactions);
   $("global-tx-unpaid").addEventListener("change", renderGlobalTransactions);
 
-  $("btn-back-to-list").addEventListener("click", () => {
-    state.selectedCustomerId = null;
-    $("mobile-customer-detail-view").classList.add("hidden");
-    $("mobile-customers-list-view").classList.remove("hidden");
-  });
+  $("btn-back-to-list").addEventListener("click", showCustomersList);
 
   $("btn-add-customer").addEventListener("click", () => openCustomerModal(null));
   $("btn-edit-customer").addEventListener("click", () => {
@@ -1252,7 +1323,6 @@ function bindEvents() {
     if (c) openCustomerModal(c);
   });
   $("btn-delete-customer").addEventListener("click", deleteSelectedCustomer);
-  $("btn-select-mode").addEventListener("click", () => setSelectMode(true));
   $("btn-select-cancel").addEventListener("click", () => setSelectMode(false));
   $("btn-delete-selected").addEventListener("click", deletePickedCustomers);
   $("select-all").addEventListener("change", (e) => {
@@ -1297,6 +1367,12 @@ function bindEvents() {
     renderDriveStatus();
     showToast("تم تسجيل الخروج من Google.");
   });
+}
+
+function showCustomersList() {
+  state.selectedCustomerId = null;
+  $("mobile-customer-detail-view").classList.add("hidden");
+  $("mobile-customers-list-view").classList.remove("hidden");
 }
 
 document.addEventListener("DOMContentLoaded", async () => {

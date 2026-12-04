@@ -313,10 +313,15 @@
   }
 
   /** الجزء بتاع القطع والحساب (يتحط في شاشة العميل الجديد، وفي شاشة "طلب جديد"). */
-  function orderSectionHtml(prefix) {
+  function orderSectionHtml(prefix, collapsible) {
+    const open = collapsible ? `<details class="cf-section cf-order">` : `<section class="cf-section cf-order">`;
+    const close = collapsible ? `</details>` : `</section>`;
+    const title = collapsible
+      ? `<summary class="cf-section-title"><span class="cf-step">٣</span> طلب جديد <span class="cf-optional">(اختياري)</span></summary>`
+      : `<h4 class="cf-section-title"><span class="cf-step">٣</span> القطع المطلوبة</h4>`;
     return `
-      <section class="cf-section">
-        <h4 class="cf-section-title"><span class="cf-step">٣</span> القطع المطلوبة</h4>
+      ${open}
+        ${title}
         <p class="cf-hint">ضيف كل قطعة لوحدها (مثلاً بدلتين بقماشين مختلفين = قطعتين). لو العميل مش طالب حاجة دلوقتي، سيب القطعة فاضية.</p>
         <div class="${prefix}-items"></div>
         <div class="cf-summary">
@@ -347,7 +352,7 @@
             </div>
           </div>
         </div>
-      </section>`;
+      ${close}`;
   }
 
   function wireOrderSection(root, prefix, cloud) {
@@ -403,7 +408,30 @@
     box.classList.remove("hidden");
     box.textContent = extra || `فيه ${count === 1 ? "خانة محتاجة" : count + " خانات محتاجة"} تتصلح، معلّمة بالأحمر تحت.`;
     const first = root.querySelector(".cf-err:not(:empty)");
+    const closed = first && first.closest("details:not([open])");
+    if (closed) closed.open = true;
     if (first && first.parentElement) first.parentElement.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  /**
+   * زرار «التالي» في الكيبورد بيروح للخانة اللي بعدها بالترتيب
+   * (الاسم ← الموبايل ← الملاحظات ← المقاسات ← ملاحظات الجاكيت ← البنطلون...).
+   * Enter في خانة عادية مبيحفظش الفورم بالغلط.
+   */
+  function wireNextKey(form) {
+    form.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      const el = e.target;
+      if (!el || el.tagName !== "INPUT" || !el.hasAttribute("data-flow")) return;
+      e.preventDefault();
+      const flow = [...form.querySelectorAll("[data-flow]")];
+      const next = flow[flow.indexOf(el) + 1];
+      if (next) {
+        next.focus();
+        if (next.select && next.tagName === "INPUT") next.select();
+        next.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } else el.blur();
+    });
   }
 
   // ------------------------------------------------------------------ the customer screen (task 3)
@@ -419,33 +447,31 @@
     const field = ([k, label]) => `
       <div class="cf-field cf-meas">
         <label for="cf-m-${k}">${label}</label>
-        <input type="text" inputmode="decimal" id="cf-m-${k}" data-meas="${k}" value="${esc(meas[k] || "")}" />
+        <input type="text" inputmode="decimal" enterkeyhint="next" autocomplete="off" id="cf-m-${k}" data-meas="${k}" data-flow value="${esc(meas[k] || "")}" />
       </div>`;
     host.innerHTML = `
       <form class="cf-form" novalidate>
         <div class="cf-error-summary hidden" role="alert"></div>
-        <p class="cf-hint cf-legend">الخانات اللي عليها <span class="cf-req">*</span> لازم تتملي.</p>
-
         <section class="cf-section">
-          <h4 class="cf-section-title"><span class="cf-step">١</span> بيانات العميل</h4>
+          <h4 class="cf-section-title"><span class="cf-step">١</span> بيانات العميل <span class="cf-optional">(الاسم بس هو المطلوب)</span></h4>
           <div class="cf-grid cf-grid-2">
             <div class="cf-field">
               <label for="cf-name">اسم العميل <span class="cf-req">*</span></label>
-              <input type="text" id="cf-name" maxlength="150" autocomplete="off" placeholder="مثلاً: أحمد محمود" value="${esc(c ? c.name : "")}" />
+              <input type="text" id="cf-name" maxlength="150" autocomplete="off" enterkeyhint="next" data-flow placeholder="مثلاً: أحمد محمود" value="${esc(c ? c.name : "")}" />
               <div class="cf-err" data-err="name"></div>
             </div>
             <div class="cf-field">
               <label for="cf-phone">رقم الموبايل</label>
               <div class="cf-phone" dir="ltr">
                 <input type="text" id="cf-code" class="cf-code" value="${esc(ph.code)}" aria-label="كود الدولة" />
-                <input type="tel" id="cf-phone" inputmode="tel" placeholder="1001234567" value="${esc(ph.num)}" />
+                <input type="tel" id="cf-phone" inputmode="tel" enterkeyhint="next" data-flow placeholder="1001234567" value="${esc(ph.num)}" />
               </div>
               <div class="cf-err" data-err="phone"></div>
             </div>
           </div>
           <div class="cf-field">
             <label for="cf-notes">ملاحظات عن العميل</label>
-            <input type="text" id="cf-notes" maxlength="1000" placeholder="اختياري" value="${esc(c ? c.notes || "" : "")}" />
+            <input type="text" id="cf-notes" maxlength="1000" enterkeyhint="next" data-flow placeholder="اختياري" value="${esc(c ? c.notes || "" : "")}" />
           </div>
         </section>
 
@@ -456,7 +482,7 @@
             <div class="cf-grid cf-grid-meas">${UPPER.map(field).join("")}</div>
             <div class="cf-field">
               <label for="cf-jacket-notes">ملاحظات الجاكيت</label>
-              <textarea id="cf-jacket-notes" rows="2" maxlength="1000" placeholder="مثلاً: كتف مايل، بطن بارزة...">${esc(c ? c.jacketNotes || "" : "")}</textarea>
+              <textarea id="cf-jacket-notes" data-flow rows="2" maxlength="1000" placeholder="مثلاً: كتف مايل، بطن بارزة...">${esc(c ? c.jacketNotes || "" : "")}</textarea>
             </div>
           </div>
           <div class="cf-meas-group">
@@ -464,12 +490,12 @@
             <div class="cf-grid cf-grid-meas">${LOWER.map(field).join("")}</div>
             <div class="cf-field">
               <label for="cf-trouser-notes">ملاحظات البنطلون</label>
-              <textarea id="cf-trouser-notes" rows="2" maxlength="1000" placeholder="مثلاً: من غير ثنية...">${esc(c ? c.trouserNotes || "" : "")}</textarea>
+              <textarea id="cf-trouser-notes" data-flow rows="2" maxlength="1000" placeholder="مثلاً: من غير ثنية...">${esc(c ? c.trouserNotes || "" : "")}</textarea>
             </div>
           </div>
         </section>
 
-        ${c ? "" : orderSectionHtml("cf-new")}
+        ${c ? "" : orderSectionHtml("cf-new", true)}
 
         <details class="cf-section cf-tailors" ${c && (c.jacketTailor || c.trouserTailor || c.shirtTailor) ? "open" : ""}>
           <summary class="cf-section-title"><span class="cf-step">${c ? "٣" : "٤"}</span> الترزية (اختياري)</summary>
@@ -481,7 +507,7 @@
         </details>
 
         <div class="cf-actions">
-          <button type="submit" class="btn btn-gold cf-save">${c ? "حفظ التعديلات" : "حفظ العميل"}</button>
+          <button type="submit" class="btn btn-gold cf-save">✓ ${c ? "حفظ التعديلات" : "حفظ العميل"}</button>
           <button type="button" class="btn btn-navy-outline cf-cancel">إلغاء</button>
         </div>
       </form>`;
@@ -489,6 +515,7 @@
     const order = c ? null : wireOrderSection(form, "cf-new", opts.cloud);
     if (c && c.deliveryDate && order) form.querySelector(".cf-due").value = c.deliveryDate;
     form.querySelector(".cf-cancel").addEventListener("click", () => opts.onCancel && opts.onCancel());
+    wireNextKey(form);
     let saving = false;
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -544,7 +571,7 @@
         <p class="cf-hint cf-legend">طلب جديد للعميل <strong>${esc(opts.customer.name)}</strong>. الخانات اللي عليها <span class="cf-req">*</span> لازم تتملي.</p>
         ${orderSectionHtml("cf-ord").replace('<span class="cf-step">٣</span> ', "")}
         <div class="cf-actions">
-          <button type="submit" class="btn btn-gold cf-save">حفظ الطلب</button>
+          <button type="submit" class="btn btn-gold cf-save">✓ حفظ الطلب</button>
           <button type="button" class="btn btn-navy-outline cf-cancel">إلغاء</button>
         </div>
       </form>`;

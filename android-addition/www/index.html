@@ -15,19 +15,58 @@
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
+  <!-- الأيقونات (مرسومة جوه الصفحة، مش محتاجة نت) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-users" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="i-receipt" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6M9 16h3"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></g></symbol>
+      <symbol id="i-wa" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.4.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.5-.3z"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6"/></symbol>
+      <symbol id="i-share" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></g></symbol>
+      <symbol id="i-print" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z"/></symbol>
+      <symbol id="i-sync" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M3 21v-5h5"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></g></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M6 6l12 12M18 6L6 18"/></symbol>
+      <symbol id="i-check-all" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M2 12l5 5L18 6M12 16l1 1 9-11"/></symbol>
+      <symbol id="i-server" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01"/></g></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18 10h-1.3A7 7 0 1 0 9 19h9a4.5 4.5 0 0 0 0-9z"/></symbol>
+      <symbol id="i-save" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 3v12M7 10l5 5 5-5M4 21h16"/></symbol>
+    </defs>
+  </svg>
+
   <div id="app-shell">
     <header class="topbar">
       <div class="brand">
         <img src="./logo.png" alt="المصطفي" class="brand-logo" />
-        <div>
+        <div class="brand-text">
           <h1 class="brand-title">المصطفي</h1>
-          <p class="brand-sub" id="sync-status-line">محفوظ محلياً على الهاتف</p>
+          <p class="brand-sub" id="sync-status-line">محفوظ على الموبايل</p>
           <p class="brand-sub hidden" id="system-status-line"></p>
         </div>
       </div>
+      <button id="btn-sync-now" class="icon-btn hidden" aria-label="مزامنة الآن" title="مزامنة الآن">
+        <svg class="ic"><use href="#i-sync" /></svg>
+      </button>
 
-      <div class="topbar-actions">
-        <button id="btn-sync-now" class="btn btn-gold btn-sm hidden">↻ مزامنة</button>
+      <!-- شريط التحديد (بيظهر لما تدوس مطولاً على عميل) -->
+      <div id="select-actions" class="select-topbar hidden">
+        <button id="btn-select-cancel" class="icon-btn" type="button" aria-label="إلغاء التحديد">
+          <svg class="ic"><use href="#i-close" /></svg>
+        </button>
+        <span id="select-count" class="select-count">0 محدد</span>
+        <label class="select-all-btn">
+          <input type="checkbox" id="select-all" />
+          <svg class="ic"><use href="#i-check-all" /></svg>
+          <span>الكل</span>
+        </label>
+        <button id="btn-delete-selected" class="btn btn-danger btn-sm" type="button" disabled>
+          <svg class="ic"><use href="#i-trash" /></svg>
+          <span>مسح</span>
+        </button>
       </div>
     </header>
 
@@ -37,150 +76,139 @@
     </div>
 
     <main class="main-content">
-      <!-- تبويب العملاء -->
+      <!-- العملاء -->
       <section id="tab-customers" class="tab-panel active">
-        <div id="mobile-customers-list-view" class="card">
-          <div class="sidebar-header">
-            <h2>العملاء <span id="customers-count" class="count-badge">0</span></h2>
-            <button id="btn-add-customer" class="btn btn-gold btn-sm">+ عميل جديد</button>
+        <div id="mobile-customers-list-view">
+          <div class="page-head">
+            <h2 class="page-title">العملاء <span id="customers-count" class="count-badge">0</span></h2>
           </div>
           <div class="search-box">
-            <input
-              type="search"
-              id="customer-search"
-              placeholder="ابحث بالاسم أو رقم الهاتف..."
-              autocomplete="off"
-            />
+            <svg class="ic search-ic"><use href="#i-search" /></svg>
+            <input type="search" id="customer-search" placeholder="ابحث بالاسم أو رقم التليفون" autocomplete="off" />
           </div>
-          <div class="select-bar">
-            <button id="btn-select-mode" class="btn btn-navy-outline btn-sm" type="button">تحديد ومسح أكتر من عميل</button>
-            <div id="select-actions" class="select-actions hidden">
-              <label class="select-all"><input type="checkbox" id="select-all" /> الكل</label>
-              <span id="select-count" class="muted-text">0 محدد</span>
-              <button id="btn-delete-selected" class="btn btn-danger btn-sm" type="button" disabled>مسح المحدد</button>
-              <button id="btn-select-cancel" class="btn btn-navy-outline btn-sm" type="button">إلغاء</button>
-            </div>
-          </div>
-
+          <p class="hint-line">للمسح: دوس على العميل مطولاً لحد ما يتحدد</p>
           <div id="customers-list" class="customers-list"></div>
         </div>
 
-        <div id="mobile-customer-detail-view" class="card hidden">
-          <div class="mobile-back-row">
-            <button id="btn-back-to-list" class="btn btn-navy-outline btn-sm">→ رجوع للقائمة</button>
+        <div id="mobile-customer-detail-view" class="hidden">
+          <div class="detail-top">
+            <button id="btn-back-to-list" class="back-btn" type="button">
+              <svg class="ic"><use href="#i-back" /></svg>
+              <span>رجوع</span>
+            </button>
           </div>
 
-          <div class="detail-header">
-            <div>
+          <div class="card detail-card">
+            <div class="detail-header">
               <h2 id="detail-name" class="detail-name"></h2>
               <div class="detail-meta">
-                <span id="detail-phone" class="meta-chip"></span>
+                <span id="detail-phone" class="meta-chip" dir="auto"></span>
                 <span id="detail-created" class="meta-chip"></span>
-                <span id="detail-delivery" class="meta-chip hidden"></span>
+                <span id="detail-delivery" class="meta-chip chip-gold hidden"></span>
                 <span id="detail-tailors" class="meta-chip hidden"></span>
               </div>
             </div>
-            <div class="detail-actions">
-              <button id="btn-whatsapp-detail" class="btn btn-whatsapp btn-sm hidden">💬 واتساب</button>
-              <button id="btn-export-slip-img" class="btn btn-gold btn-sm">🖼 مشاركة / حفظ المقاسات</button>
-              <button id="btn-print-slip" class="btn btn-navy-outline btn-sm">🖨 طباعة</button>
-              <button id="btn-edit-customer" class="btn btn-navy-outline btn-sm">تعديل</button>
-              <button id="btn-delete-customer" class="btn btn-danger-outline btn-sm">حذف</button>
+
+            <div class="money-hero">
+              <div class="money-main">
+                <span class="money-label">المتبقي</span>
+                <strong id="cust-stat-balance" class="money-value">0</strong>
+              </div>
+              <div class="money-side">
+                <div><span>الإجمالي</span><strong id="cust-stat-total">0</strong></div>
+                <div><span>المدفوع</span><strong id="cust-stat-paid" class="text-success">0</strong></div>
+              </div>
+            </div>
+
+            <div class="action-grid">
+              <button id="btn-whatsapp-detail" class="action-btn act-wa hidden" type="button">
+                <svg class="ic"><use href="#i-wa" /></svg><span>واتساب</span>
+              </button>
+              <button id="btn-export-slip-img" class="action-btn" type="button">
+                <svg class="ic"><use href="#i-share" /></svg><span>مشاركة المقاسات</span>
+              </button>
+              <button id="btn-print-slip" class="action-btn" type="button">
+                <svg class="ic"><use href="#i-print" /></svg><span>طباعة</span>
+              </button>
+              <button id="btn-edit-customer" class="action-btn" type="button">
+                <svg class="ic"><use href="#i-edit" /></svg><span>تعديل</span>
+              </button>
             </div>
           </div>
 
-          <div class="stats-row">
-            <div class="stat-box">
-              <span class="stat-label">الإجمالي</span>
-              <strong id="cust-stat-total" class="stat-value">0</strong>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">المدفوع</span>
-              <strong id="cust-stat-paid" class="stat-value text-success">0</strong>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">المتبقي</span>
-              <strong id="cust-stat-balance" class="stat-value text-gold">0</strong>
-            </div>
-          </div>
-
-          <div class="section-block">
+          <div class="card">
             <h3 class="section-title">المقاسات</h3>
             <div id="detail-measurements" class="measurements-grid"></div>
+            <div id="detail-notes-wrap" class="hidden">
+              <h4 class="mini-title">ملاحظات</h4>
+              <p id="detail-notes" class="notes-box"></p>
+            </div>
           </div>
 
-          <div id="detail-notes-wrap" class="section-block hidden">
-            <h3 class="section-title">ملاحظات</h3>
-            <p id="detail-notes" class="notes-box"></p>
-          </div>
-
-          <div class="section-block">
+          <div class="card">
             <div class="section-header-row">
-              <h3 class="section-title">سجل المعاملات</h3>
-              <button id="btn-add-tx" class="btn btn-gold btn-sm">+ طلب جديد</button>
+              <h3 class="section-title">الطلبات والمعاملات</h3>
+              <button id="btn-add-tx" class="btn btn-gold btn-sm" type="button">
+                <svg class="ic"><use href="#i-plus" /></svg><span>طلب جديد</span>
+              </button>
             </div>
             <div id="customer-tx-cards" class="tx-cards-list"></div>
           </div>
+
+          <button id="btn-delete-customer" class="btn btn-danger-outline btn-block" type="button">
+            <svg class="ic"><use href="#i-trash" /></svg><span>حذف العميل</span>
+          </button>
         </div>
       </section>
 
-      <!-- تبويب سجل المعاملات العام -->
+      <!-- المعاملات -->
       <section id="tab-transactions" class="tab-panel">
-        <div class="card">
-          <h2 style="margin-top:0;font-size:18px;color:var(--navy);">سجل المعاملات العام</h2>
-          <div class="global-filters">
-            <input
-              type="search"
-              id="global-tx-search"
-              placeholder="بحث بالاسم، الهاتف، القماش، النوع..."
-              autocomplete="off"
-            />
-            <div class="filter-row-2">
-              <select id="global-tx-type">
-                <option value="">كل الأنواع</option>
-                <option value="بدلة">بدلة</option>
-                <option value="قميص">قميص</option>
-                <option value="بنطلون">بنطلون</option>
-                <option value="جاكيت">جاكيت</option>
-                <option value="بليزر">بليزر</option>
-                <option value="أخرى">أخرى</option>
-              </select>
-              <label class="checkbox-inline">
-                <input type="checkbox" id="global-tx-unpaid" />
-                <span>المتبقي فقط</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="stats-row">
-            <div class="stat-box">
-              <span class="stat-label">العدد</span>
-              <strong id="global-stat-count" class="stat-value">0</strong>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">الإجمالي</span>
-              <strong id="global-stat-total" class="stat-value">0</strong>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">المدفوع</span>
-              <strong id="global-stat-paid" class="stat-value text-success">0</strong>
-            </div>
-            <div class="stat-box">
-              <span class="stat-label">المتبقي</span>
-              <strong id="global-stat-balance" class="stat-value text-gold">0</strong>
-            </div>
-          </div>
-
-          <div id="global-tx-cards" class="tx-cards-list"></div>
+        <div class="page-head">
+          <h2 class="page-title">كل المعاملات</h2>
         </div>
+        <div class="search-box">
+          <svg class="ic search-ic"><use href="#i-search" /></svg>
+          <input type="search" id="global-tx-search" placeholder="ابحث بالاسم أو التليفون أو القماش" autocomplete="off" />
+        </div>
+        <div class="filter-row-2">
+          <select id="global-tx-type" aria-label="نوع الطلب">
+            <option value="">كل الأنواع</option>
+            <option value="بدلة">بدلة</option>
+            <option value="قميص">قميص</option>
+            <option value="بنطلون">بنطلون</option>
+            <option value="جاكيت">جاكيت</option>
+            <option value="بليزر">بليزر</option>
+            <option value="أخرى">أخرى</option>
+          </select>
+          <label class="toggle-chip">
+            <input type="checkbox" id="global-tx-unpaid" />
+            <span>اللي عليه باقي بس</span>
+          </label>
+        </div>
+
+        <div class="stats-row">
+          <div class="stat-box"><span class="stat-label">العدد</span><strong id="global-stat-count" class="stat-value">0</strong></div>
+          <div class="stat-box"><span class="stat-label">الإجمالي</span><strong id="global-stat-total" class="stat-value">0</strong></div>
+          <div class="stat-box"><span class="stat-label">المدفوع</span><strong id="global-stat-paid" class="stat-value text-success">0</strong></div>
+          <div class="stat-box stat-gold"><span class="stat-label">المتبقي</span><strong id="global-stat-balance" class="stat-value">0</strong></div>
+        </div>
+
+        <div id="global-tx-cards" class="tx-cards-list"></div>
       </section>
 
-      <!-- تبويب المزامنة والنسخ الاحتياطي -->
+      <!-- الإعدادات: السيستم + المزامنة + النسخ الاحتياطي -->
       <section id="tab-backup" class="tab-panel">
-        <div class="card" style="margin-bottom:14px;">
-          <h2 style="margin-top:0;font-size:18px;color:var(--navy);">الاتصال بسيستم المحل</h2>
+        <div class="page-head">
+          <h2 class="page-title">الإعدادات</h2>
+        </div>
+
+        <details class="card settings-card">
+          <summary class="settings-head">
+            <span class="settings-ic"><svg class="ic"><use href="#i-server" /></svg></span>
+            <span class="settings-text"><strong>الاتصال بسيستم المحل</strong><small>الأقمشة والطلبات بتتبعت للسيستم</small></span>
+          </summary>
           <p class="muted-text">
-            التطبيق بيتصل بقاعدة بيانات السيستم في السحابة مباشرة: بيجيب الأقمشة والعملاء، وبيبعت العملاء والطلبات الجديدة.
+            التطبيق بيتصل بسيستم المحل مباشرة: بيجيب الأقمشة والعملاء، وبيبعت العملاء والطلبات الجديدة.
             لو النت فاصل، كل حاجة بتستنى وتتبعت لوحدها أول ما النت يرجع.
           </p>
           <p class="muted-text">
@@ -194,97 +222,104 @@
             <div class="cf-field"><label for="sys-device">اسم الموبايل ده</label><input type="text" id="sys-device" maxlength="60" placeholder="مثلاً: موبايل محمود" /></div>
             <div class="cf-error-summary hidden" id="sys-error" role="alert"></div>
             <div class="btn-col">
-              <button type="submit" class="btn btn-gold" id="btn-sys-save">حفظ واختبار الاتصال</button>
+              <button type="submit" class="btn btn-gold" id="btn-sys-save">حفظ وتجربة الاتصال</button>
               <button type="button" class="btn btn-navy-outline" id="btn-sys-sync">مزامنة مع السيستم دلوقتي</button>
               <button type="button" class="btn btn-danger-outline" id="btn-sys-forget">مسح بيانات الاتصال</button>
             </div>
           </form>
-          <div id="sys-status" class="sys-status" style="margin-top:12px;"></div>
+          <div id="sys-status" class="sys-status"></div>
           <div id="sys-rejected" class="sys-rejected"></div>
-        </div>
-        <div class="card" style="margin-bottom:14px;">
-          <h2 style="margin-top:0;font-size:18px;color:var(--navy);">المزامنة مع الكمبيوتر (Google Drive)</h2>
+        </details>
+
+        <details class="card settings-card">
+          <summary class="settings-head">
+            <span class="settings-ic"><svg class="ic"><use href="#i-cloud" /></svg></span>
+            <span class="settings-text"><strong>المزامنة مع الكمبيوتر</strong><small>عن طريق حساب جوجل</small></span>
+          </summary>
           <p class="muted-text">
-            اربط التطبيق بنفس حساب Gmail المستخدم على الكمبيوتر لمزامنة العملاء والمعاملات تلقائياً بين الجهازين.
+            اربط التطبيق بنفس حساب جيميل اللي على الكمبيوتر، والعملاء والمعاملات هيتنقلوا بين الجهازين لوحدهم.
           </p>
 
           <div id="gdrive-unconfigured-note" class="notice-box hidden">
-            <strong>ملاحظة:</strong> معرّف العميل (Google Client ID) غير مضاف في ملف <code>config.js</code> بعد.
-            يعمل التطبيق بالكامل بدون إنترنت ويمكنك استخدام النسخ الاحتياطي المحلي بالأسفل.
+            المزامنة مع جوجل مش متفعّلة في النسخة دي. التطبيق شغال عادي من غير نت، وتقدر تعمل نسخة احتياطية على الموبايل من تحت.
           </div>
 
           <div id="gdrive-controls">
             <div class="gdrive-status-row">
-              <span id="gdrive-status-badge" class="status-pill">غير متصل</span>
-              <button id="btn-gdrive-logout" class="btn btn-ghost btn-sm hidden">تسجيل الخروج</button>
+              <span id="gdrive-status-badge" class="status-pill">مش متصل</span>
+              <button id="btn-gdrive-logout" class="btn btn-ghost btn-sm hidden">خروج من الحساب</button>
             </div>
-
             <div class="btn-col">
-              <button id="btn-gdrive-connect-sync" class="btn btn-gold">
-                ربط ومزامنة مع حساب Gmail الآن
-              </button>
-              <button id="btn-gdrive-upload" class="btn btn-navy-outline">
-                رفع نسخة احتياطية على Google Drive
-              </button>
-              <button id="btn-gdrive-restore" class="btn btn-navy-outline">
-                استرجاع من Google Drive
-              </button>
+              <button id="btn-gdrive-connect-sync" class="btn btn-gold">ربط ومزامنة دلوقتي</button>
+              <button id="btn-gdrive-upload" class="btn btn-navy-outline">رفع نسخة احتياطية على جوجل درايف</button>
+              <button id="btn-gdrive-restore" class="btn btn-navy-outline">استرجاع نسخة من جوجل درايف</button>
             </div>
           </div>
-        </div>
+        </details>
 
-        <div class="card">
-          <h2 style="margin-top:0;font-size:18px;color:var(--navy);">النسخ الاحتياطي المحلي (JSON)</h2>
+        <details class="card settings-card">
+          <summary class="settings-head">
+            <span class="settings-ic"><svg class="ic"><use href="#i-save" /></svg></span>
+            <span class="settings-text"><strong>نسخة احتياطية على الموبايل</strong><small>حفظ واسترجاع ملف بكل البيانات</small></span>
+          </summary>
           <p class="muted-text">
-            تُحفظ البيانات تلقائياً وفورياً على الهاتف. يمكنك تصدير أو استيراد ملف JSON متوافق تماماً مع نسخة الكمبيوتر.
+            البيانات بتتحفظ لوحدها أول بأول. هنا تقدر تطلّع ملف بكل البيانات، أو ترجّع ملف قديم (نفس ملف نسخة الكمبيوتر).
           </p>
           <div class="btn-col">
-            <button id="btn-export-local" class="btn btn-gold">تصدير نسخة احتياطية (JSON)</button>
+            <button id="btn-export-local" class="btn btn-gold">حفظ ملف نسخة احتياطية</button>
             <label class="btn btn-navy-outline file-btn">
-              استيراد نسخة احتياطية (JSON)
+              استرجاع من ملف
               <input type="file" id="input-import-local" accept=".json,application/json" hidden />
             </label>
           </div>
-        </div>
+        </details>
       </section>
     </main>
 
     <nav class="bottom-nav" aria-label="التنقل الرئيسي">
-      <button class="nav-btn active" data-tab="customers">العملاء</button>
-      <button class="nav-btn" data-tab="transactions">المعاملات</button>
-      <button class="nav-btn" data-tab="backup">المزامنة والسيستم</button>
+      <button class="nav-btn active" data-tab="customers" type="button">
+        <svg class="ic"><use href="#i-users" /></svg><span>العملاء</span>
+      </button>
+      <button id="btn-add-customer" class="nav-add" type="button">
+        <span class="nav-add-circle"><svg class="ic"><use href="#i-plus" /></svg></span><span>عميل جديد</span>
+      </button>
+      <button class="nav-btn" data-tab="transactions" type="button">
+        <svg class="ic"><use href="#i-receipt" /></svg><span>المعاملات</span>
+      </button>
+      <button class="nav-btn" data-tab="backup" type="button">
+        <svg class="ic"><use href="#i-gear" /></svg><span>الإعدادات</span>
+      </button>
     </nav>
   </div>
 
   <!-- نافذة إضافة / تعديل عميل -->
-  <div id="modal-customer" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="modal-customer" class="modal-backdrop modal-full hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="modal-customer-title">إضافة عميل جديد</h3>
-        <button class="modal-close" data-close="modal-customer">×</button>
+        <h3 id="modal-customer-title">عميل جديد</h3>
+        <button class="modal-close" data-close="modal-customer" aria-label="إغلاق"><svg class="ic"><use href="#i-close" /></svg></button>
       </div>
       <div id="customer-form-host" class="modal-body"></div>
     </div>
   </div>
 
-
   <!-- نافذة طلب جديد لعميل موجود -->
-  <div id="modal-order" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="modal-order" class="modal-backdrop modal-full hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
         <h3>طلب جديد</h3>
-        <button class="modal-close" data-close="modal-order">×</button>
+        <button class="modal-close" data-close="modal-order" aria-label="إغلاق"><svg class="ic"><use href="#i-close" /></svg></button>
       </div>
       <div id="order-form-host" class="modal-body"></div>
     </div>
   </div>
 
   <!-- نافذة إضافة / تعديل معاملة -->
-  <div id="modal-tx" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="modal-tx" class="modal-backdrop modal-full hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="modal-tx-title">إضافة معاملة</h3>
-        <button class="modal-close" data-close="modal-tx">×</button>
+        <h3 id="modal-tx-title">معاملة</h3>
+        <button class="modal-close" data-close="modal-tx" aria-label="إغلاق"><svg class="ic"><use href="#i-close" /></svg></button>
       </div>
       <form id="form-tx" class="modal-body">
         <input type="hidden" id="tx-id" />
@@ -297,7 +332,7 @@
           </div>
           <div class="form-group">
             <label for="tx-item">نوع الطلب <span class="req">*</span></label>
-            <input type="text" id="tx-item" list="tx-item-types" maxlength="60" required placeholder="بدلة، جلابية، بنطلون..." />
+            <input type="text" id="tx-item" list="tx-item-types" maxlength="60" required placeholder="بدلة، جلابية..." />
             <datalist id="tx-item-types">
               <option value="بدلة"></option>
               <option value="جلابية"></option>
@@ -312,25 +347,25 @@
             <input type="text" id="tx-fabric" />
           </div>
           <div class="form-group">
-            <label for="tx-meters">الأمتار (اختياري)</label>
-            <input type="text" id="tx-meters" />
+            <label for="tx-meters">الأمتار</label>
+            <input type="text" id="tx-meters" inputmode="decimal" />
           </div>
           <div class="form-group">
             <label for="tx-fee">تكلفة الترزي</label>
-            <input type="number" id="tx-fee" min="0" step="0.01" value="0" />
+            <input type="number" id="tx-fee" min="0" step="0.01" value="0" inputmode="decimal" />
           </div>
           <div class="form-group">
             <label for="tx-total">الإجمالي <span class="req">*</span></label>
-            <input type="number" id="tx-total" min="0" step="0.01" required value="0" />
+            <input type="number" id="tx-total" min="0" step="0.01" required value="0" inputmode="decimal" />
           </div>
           <div class="form-group">
             <label for="tx-paid">المدفوع <span class="req">*</span></label>
-            <input type="number" id="tx-paid" min="0" step="0.01" required value="0" />
+            <input type="number" id="tx-paid" min="0" step="0.01" required value="0" inputmode="decimal" />
           </div>
         </div>
 
         <div class="balance-preview">
-          <span>المتبقي المحسوب تلقائياً:</span>
+          <span>المتبقي</span>
           <strong id="tx-balance-preview">0</strong>
         </div>
 
@@ -341,62 +376,58 @@
 
         <p id="tx-system-note" class="notice-box hidden"></p>
 
-        <div class="modal-footer">
-          <button type="submit" class="btn btn-gold">حفظ المعاملة</button>
+        <div class="modal-footer sticky-footer">
+          <button type="submit" class="btn btn-gold btn-lg">حفظ</button>
           <button type="button" class="btn btn-ghost" data-close="modal-tx">إلغاء</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- نافذة استرجاع من Google Drive -->
+  <!-- نافذة استرجاع من جوجل درايف -->
   <div id="modal-gdrive-list" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>اختر نسخة احتياطية للاسترجاع</h3>
-        <button class="modal-close" data-close="modal-gdrive-list">×</button>
+        <h3>اختار نسخة للاسترجاع</h3>
+        <button class="modal-close" data-close="modal-gdrive-list" aria-label="إغلاق"><svg class="ic"><use href="#i-close" /></svg></button>
       </div>
       <div class="modal-body">
         <div id="gdrive-files-list" class="gdrive-files-list"></div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-ghost" data-close="modal-gdrive-list">إغلاق</button>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close="modal-gdrive-list">إغلاق</button>
+        </div>
       </div>
     </div>
   </div>
 
   <!-- نافذة تأكيد -->
-  <div id="modal-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-card modal-sm">
-      <div class="modal-header">
-        <h3 id="confirm-title">تأكيد</h3>
-        <button class="modal-close" data-close="modal-confirm">×</button>
-      </div>
-      <div class="modal-body">
-        <p id="confirm-message"></p>
-      </div>
-      <div class="modal-footer">
-        <button id="confirm-ok" class="btn btn-danger">تأكيد</button>
-        <button id="confirm-cancel" class="btn btn-ghost" data-close="modal-confirm">إلغاء</button>
+  <div id="modal-confirm" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-sm confirm-card">
+      <div class="confirm-ic" aria-hidden="true">!</div>
+      <h3 id="confirm-title" class="confirm-title">تأكيد</h3>
+      <p id="confirm-message" class="confirm-message"></p>
+      <div class="confirm-actions">
+        <button id="confirm-ok" class="btn btn-danger btn-lg">أيوه، متأكد</button>
+        <button id="confirm-cancel" class="btn btn-ghost btn-lg" data-close="modal-confirm">لأ، رجوع</button>
       </div>
     </div>
   </div>
 
-  <div id="modal-slip-choice" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="modal-slip-choice" class="modal-backdrop modal-center hidden" role="dialog" aria-modal="true">
     <div class="modal-card modal-sm">
       <div class="modal-header">
-        <h3 id="slip-choice-title">اختر ورقة المقاسات</h3>
-        <button class="modal-close" data-close="modal-slip-choice">×</button>
+        <h3 id="slip-choice-title">اختار ورقة المقاسات</h3>
+        <button class="modal-close" data-close="modal-slip-choice" aria-label="إغلاق"><svg class="ic"><use href="#i-close" /></svg></button>
       </div>
-      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
-        <button class="btn btn-gold" data-slip-scope="jacket">ورقة مقاسات الجاكيت فقط</button>
-        <button class="btn btn-navy-outline" data-slip-scope="trouser">ورقة مقاسات البنطلون فقط</button>
-        <button class="btn btn-navy-outline" data-slip-scope="both">الجاكيت والبنطلون معاً (صفحة واحدة)</button>
+      <div class="modal-body btn-col">
+        <button class="btn btn-gold" data-slip-scope="jacket">الجاكيت بس</button>
+        <button class="btn btn-navy-outline" data-slip-scope="trouser">البنطلون بس</button>
+        <button class="btn btn-navy-outline" data-slip-scope="both">الجاكيت والبنطلون (صفحة واحدة)</button>
       </div>
     </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
 
   <section id="print-slip" aria-hidden="true">
     <div class="slip-header">

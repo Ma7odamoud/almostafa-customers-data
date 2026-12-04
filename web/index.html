@@ -24,7 +24,7 @@
 
       <nav class="nav-tabs" aria-label="التنقل الرئيسي">
         <button class="nav-btn active" data-tab="customers">العملاء</button>
-        <button class="nav-btn" data-tab="transactions">سجل المعاملات العام</button>
+        <button class="nav-btn" data-tab="transactions">المعاملات</button>
         <button class="nav-btn" data-tab="backup">النسخ الاحتياطي</button>
         <button class="nav-btn" data-tab="system">الاتصال بالسيستم</button>
       </nav>
@@ -68,7 +68,7 @@
             </div>
 
             <div class="select-bar">
-              <button id="btn-select-mode" class="btn btn-navy-outline btn-sm" type="button">تحديد ومسح أكتر من عميل</button>
+              <button id="btn-select-mode" class="btn btn-navy-outline btn-sm" type="button">تحديد ومسح</button>
               <div id="select-actions" class="select-actions hidden">
                 <label class="select-all"><input type="checkbox" id="select-all" /> الكل</label>
                 <span id="select-count" class="muted-text">0 محدد</span>
@@ -82,9 +82,9 @@
 
           <section id="customer-detail-panel" class="customer-detail card">
             <div id="customer-empty-state" class="empty-state">
-              <div class="empty-icon">👔</div>
-              <h3>مرحباً بك في المصطفي</h3>
-              <p>اختر عميلاً من القائمة لعرض مقاساته وسجل معاملاته، أو أضف عميلاً جديداً.</p>
+              <img src="/logo.png" alt="" class="empty-icon" style="height:72px;width:auto;" />
+              <h3>أهلاً بيك في المصطفي</h3>
+              <p>اختار عميل من القائمة عشان تشوف مقاساته ومعاملاته، أو دوس «عميل جديد».</p>
             </div>
 
             <div id="customer-detail-content" class="hidden">
@@ -99,10 +99,10 @@
                   </div>
                 </div>
                 <div class="detail-actions">
-                  <button id="btn-whatsapp-detail" class="btn btn-whatsapp hidden">💬 واتساب</button>
-                  <button id="btn-print-slip" class="btn btn-gold">🖨 طباعة ورقة المقاسات</button>
-                  <button id="btn-export-slip-img" class="btn btn-navy-outline">🖼 حفظ المقاسات كصورة</button>
-                  <button id="btn-edit-customer" class="btn btn-navy-outline">تعديل البيانات</button>
+                  <button id="btn-whatsapp-detail" class="btn btn-whatsapp hidden">واتساب</button>
+                  <button id="btn-print-slip" class="btn btn-gold">طباعة المقاسات</button>
+                  <button id="btn-export-slip-img" class="btn btn-navy-outline">حفظ المقاسات كصورة</button>
+                  <button id="btn-edit-customer" class="btn btn-navy-outline">تعديل</button>
                   <button id="btn-delete-customer" class="btn btn-danger-outline">حذف العميل</button>
                 </div>
               </div>
