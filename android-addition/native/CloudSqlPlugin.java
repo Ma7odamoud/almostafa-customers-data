@@ -232,24 +232,9 @@ public class CloudSqlPlugin extends Plugin {
         return rows;
     }
 
-    /** "host" أو "host,port" أو "host\instance" زي ما السيستم بيكتبه. */
+    /** The address jTDS needs, from what was typed in «عنوان السيرفر» (see JdbcUrl). */
     static String jdbcUrl(String server, String database) {
-        String host = server.trim();
-        String extra = "";
-        int comma = host.indexOf(',');
-        if (comma >= 0) {
-            extra = ":" + host.substring(comma + 1).trim();
-            host = host.substring(0, comma).trim();
-        } else {
-            int slash = host.indexOf('\\');
-            if (slash >= 0) {
-                String instance = host.substring(slash + 1).trim();
-                host = host.substring(0, slash).trim();
-                return "jdbc:jtds:sqlserver://" + host + "/" + database + ";instance=" + instance + ";ssl=request;loginTimeout=20;socketTimeout=90";
-            }
-        }
-        if (host.toLowerCase().startsWith("tcp:")) host = host.substring(4);
-        return "jdbc:jtds:sqlserver://" + host + extra + "/" + database + ";ssl=request;loginTimeout=20;socketTimeout=90";
+        return JdbcUrl.build(server, database);
     }
 
     private JSONObject statements() throws Exception {
@@ -305,6 +290,7 @@ public class CloudSqlPlugin extends Plugin {
     }
 
     private static String friendly(Exception ex) {
+        if (ex instanceof IllegalArgumentException) return ex.getMessage();
         String msg = String.valueOf(ex.getMessage());
         String low = msg.toLowerCase();
         // the driver's own words, so a photo of the screen tells the exact reason
