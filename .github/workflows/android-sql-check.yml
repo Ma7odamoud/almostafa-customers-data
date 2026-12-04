@@ -64,6 +64,7 @@ jobs:
           target: google_apis
           disable-animations: true
           script: |
+            for i in $(seq 1 90); do adb shell ping -c 1 -W 1 10.0.2.2 >/dev/null 2>&1 && echo "network up after $i tries" && break; sleep 2; done
             adb push sqlcheck/device.jar /data/local/tmp/sqlcheck.jar
             adb shell "CLASSPATH=/data/local/tmp/sqlcheck.jar app_process -Dsqlcheck.tmp=/data/local/tmp /system/bin SqlCheck 10.0.2.2 1433 '$SA_PW' off request require app" | tee sqlcheck/android.txt
             grep -q 'SQLCHECK DONE failed=0' sqlcheck/android.txt
