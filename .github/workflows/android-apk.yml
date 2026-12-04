@@ -57,6 +57,7 @@ jobs:
           cp native/MainActivity.java "$SRC/MainActivity.java"
           cp native/LoopbackOAuthPlugin.java "$SRC/LoopbackOAuthPlugin.java"
           cp native/CloudSqlPlugin.java "$SRC/CloudSqlPlugin.java"
+          cp native/JdbcUrl.java "$SRC/JdbcUrl.java"
           GRADLE=android/app/build.gradle
           if ! grep -q 'net.sourceforge.jtds:jtds' "$GRADLE"; then
             perl -0pi -e "s#(\ndependencies \{)#\$1\n    implementation 'net.sourceforge.jtds:jtds:1.3.1'#" "$GRADLE"

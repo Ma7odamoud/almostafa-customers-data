@@ -36,7 +36,9 @@ jobs:
         run: |
           mkdir -p sqlcheck && cd sqlcheck
           curl -sSLo jtds.jar https://repo1.maven.org/maven2/net/sourceforge/jtds/jtds/1.3.1/jtds-1.3.1.jar
-          javac --release 8 -cp jtds.jar -d classes ../android-addition/tests/sqlcheck/SqlCheck.java
+          javac --release 8 -encoding UTF-8 -cp jtds.jar -d classes ../android-addition/native/JdbcUrl.java ../android-addition/tests/jdbcurl/JdbcUrlTest.java ../android-addition/tests/sqlcheck/SqlCheck.java
+          # every way of typing the server gives an address jTDS accepts
+          java -cp classes:jtds.jar com.almostafa.tailoring.JdbcUrlTest
           (cd classes && jar cf ../check.jar .)
           D8=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)d8
           "$D8" --min-api 26 --output . check.jar jtds.jar
@@ -46,7 +48,7 @@ jobs:
           cp classes.dex res/ && (cd res && zip -qr ../device.jar .)
           unzip -l device.jar | grep -E 'classes.dex|Messages.properties'
           # first a run on this computer, to show the test server itself is fine
-          java -cp check.jar:jtds.jar SqlCheck 127.0.0.1 1433 "$SA_PW" off request require
+          java -cp check.jar:jtds.jar SqlCheck 127.0.0.1 1433 "$SA_PW" off request require app
 
       - name: Enable KVM
         run: |
@@ -63,5 +65,5 @@ jobs:
           disable-animations: true
           script: |
             adb push sqlcheck/device.jar /data/local/tmp/sqlcheck.jar
-            adb shell "CLASSPATH=/data/local/tmp/sqlcheck.jar app_process -Dsqlcheck.tmp=/data/local/tmp /system/bin SqlCheck 10.0.2.2 1433 '$SA_PW' off request require" | tee sqlcheck/android.txt
+            adb shell "CLASSPATH=/data/local/tmp/sqlcheck.jar app_process -Dsqlcheck.tmp=/data/local/tmp /system/bin SqlCheck 10.0.2.2 1433 '$SA_PW' off request require app" | tee sqlcheck/android.txt
             grep -q 'SQLCHECK DONE failed=0' sqlcheck/android.txt

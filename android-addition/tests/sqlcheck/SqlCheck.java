@@ -19,7 +19,10 @@ public class SqlCheck {
         p.setProperty("bufferDir", System.getProperty("sqlcheck.tmp", System.getProperty("java.io.tmpdir")));
         int failed = 0;
         for (int i = 3; i < a.length; i++) {
-            String url = "jdbc:jtds:sqlserver://" + a[0] + ":" + a[1] + "/master;ssl=" + a[i] + ";loginTimeout=20;socketTimeout=90";
+            // "app": the exact address the phone app builds from what is typed in «عنوان السيرفر»
+            String url = a[i].equals("app")
+                    ? com.almostafa.tailoring.JdbcUrl.build(" " + a[0] + " ، " + a[1] + "\u200f", "master")
+                    : "jdbc:jtds:sqlserver://" + a[0] + ":" + a[1] + "/master;ssl=" + a[i] + ";loginTimeout=20;socketTimeout=90";
             try (Connection c = DriverManager.getConnection(url, p)) {
                 ResultSet r = c.createStatement().executeQuery("SELECT encrypt_option FROM sys.dm_exec_connections WHERE session_id = @@SPID");
                 r.next();
