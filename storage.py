@@ -32,7 +32,16 @@ MEASUREMENT_KEYS = (
 # أرقام العملاء اللي جايين من السيستم بتبدأ من هنا (نفس الرقم على كل الأجهزة)، ومبتدخلش في حساب seq
 SYSTEM_ID_BASE = 8_000_000_000_000_000
 
-ALLOWED_ORDER_TYPES = ("بدلة", "قميص", "بنطلون", "جاكيت", "بليزر", "أخرى")
+ALLOWED_ORDER_TYPES = ("بدلة", "جلابية", "قميص", "بنطلون", "جاكيت", "بليزر", "أخرى")
+
+DEFAULT_TAILORING_PRODUCTS: tuple[dict[str, Any], ...] = (
+    {"name": "بدلة", "fee": 0},
+    {"name": "جلابية", "fee": 0},
+    {"name": "بنطلون", "fee": 0},
+    {"name": "جاكيت", "fee": 0},
+    {"name": "قميص", "fee": 0},
+    {"name": "بليزر", "fee": 0},
+)
 
 
 class StorageError(Exception):
@@ -64,11 +73,39 @@ def new_record_id(seq: int, lane: int, now_ms: int | None = None) -> int:
     return candidate
 
 
+def _normalize_settings(raw: Any) -> dict[str, Any]:
+    src = raw if isinstance(raw, dict) else {}
+    items: list[dict[str, Any]] = []
+    raw_list = src.get("tailoringProducts")
+    if isinstance(raw_list, list) and raw_list:
+        seen: set[str] = set()
+        for p in raw_list:
+            if not isinstance(p, dict):
+                continue
+            name = _to_str(p.get("name", "")).strip()[:60]
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            fee_raw = p.get("fee", 0)
+            try:
+                fee = _to_number(float(fee_raw) if isinstance(fee_raw, str) and fee_raw.strip() else (fee_raw or 0), "أجر الترزي")
+            except Exception:
+                fee = 0.0
+            items.append({"name": name, "fee": fee})
+    if not items:
+        items = [dict(p) for p in DEFAULT_TAILORING_PRODUCTS]
+    out: dict[str, Any] = {"tailoringProducts": items}
+    if src.get("updatedAt"):
+        out["updatedAt"] = _to_str(src.get("updatedAt"))
+    return out
+
+
 def empty_database() -> dict[str, Any]:
     """إنشاء قاعدة بيانات فارغة بالبنية القياسية."""
     return {
         "customers": [],
         "seq": 1,
+        "settings": _normalize_settings(None),
         "syncMeta": {
             "updatedAt": datetime.utcnow().isoformat() + "Z",
             "deletedCustomers": {},
@@ -106,8 +143,33 @@ def _system_link_fields(cust: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _normalize_items(raw_items: Any) -> list[dict[str, Any]] | None:
+    if not isinstance(raw_items, list) or not raw_items:
+        return None
+    out: list[dict[str, Any]] = []
+    for it in raw_items:
+        if not isinstance(it, dict):
+            continue
+        item_type = _clean_item(it.get("itemType") or it.get("item") or "أخرى")
+        src = _to_str(it.get("fabricSource", "")).strip().upper()
+        fid = it.get("fabricId")
+        out.append(
+            {
+                "itemType": item_type,
+                "fabricSource": "CUSTOMER" if src == "CUSTOMER" else "STORE",
+                "fabricId": fid if isinstance(fid, int) and not isinstance(fid, bool) and fid > 0 else None,
+                "fabricName": _to_str(it.get("fabricName") or it.get("fabric") or "").strip()[:150],
+                "meters": _to_str(it.get("meters", "")).strip(),
+                "price": _to_number(it.get("price", it.get("total", 0)), "سعر القطعة"),
+                "tailorFee": _to_number(it.get("tailorFee", 0), "تكلفة الترزي"),
+                "notes": _to_str(it.get("notes") or it.get("note") or "").strip()[:500],
+            }
+        )
+    return out or None
+
+
 def _order_link_fields(tx: dict[str, Any]) -> dict[str, Any]:
-    """بيانات القطعة اللي بتربطها بطلب السيستم: رقم الزيارة، القماش من المخزن، تكلفة الترزي."""
+    """بيانات القطعة/العملية اللي بتربطها بطلب السيستم: رقم الزيارة، القماش من المخزن، تكلفة الترزي، والقطع."""
     out: dict[str, Any] = {}
     visit = _to_str(tx.get("visitId", "")).strip().lower()
     if visit and len(visit) <= 40:
@@ -121,6 +183,12 @@ def _order_link_fields(tx: dict[str, Any]) -> dict[str, Any]:
     fee = tx.get("tailorFee")
     if fee not in (None, ""):
         out["tailorFee"] = _to_number(fee, "تكلفة الترزي")
+    due = _to_str(tx.get("dueDate", "")).strip()
+    if due:
+        out["dueDate"] = due
+    items = _normalize_items(tx.get("items"))
+    if items:
+        out["items"] = items
     return out
 
 
@@ -245,7 +313,11 @@ def validate_and_normalize_data(raw: Any) -> dict[str, Any]:
         normalized_customers.append(cust_obj)
 
     seq = max(raw["seq"], max_id + 1)
-    result: dict[str, Any] = {"customers": normalized_customers, "seq": seq}
+    result: dict[str, Any] = {
+        "customers": normalized_customers,
+        "seq": seq,
+        "settings": _normalize_settings(raw.get("settings")),
+    }
     if isinstance(raw.get("syncMeta"), dict):
         sm = raw["syncMeta"]
         result["syncMeta"] = {
@@ -554,6 +626,21 @@ class LocalDataStore:
                 raise
             return copy.deepcopy(self._data)
 
+    def update_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            snapshot = copy.deepcopy(self._data)
+            now_iso = datetime.utcnow().isoformat() + "Z"
+            normalized = _normalize_settings(payload)
+            normalized["updatedAt"] = now_iso
+            self._data["settings"] = normalized
+            self._touch_sync_meta(now_iso)
+            try:
+                self._write_to_disk(self._data)
+            except Exception:
+                self._data = snapshot
+                raise
+            return copy.deepcopy(normalized)
+
     def _touch_sync_meta(self, now_iso: str) -> dict[str, Any]:
         meta = self._data.setdefault(
             "syncMeta",
@@ -689,9 +776,13 @@ def merge_databases(local: dict[str, Any], remote: dict[str, Any]) -> dict[str, 
         str(r_meta.get("updatedAt") or ""),
         datetime.utcnow().isoformat() + "Z",
     )
+    l_set = _normalize_settings(local.get("settings"))
+    r_set = _normalize_settings(remote.get("settings"))
+    merged_settings = r_set if str(r_set.get("updatedAt") or "") > str(l_set.get("updatedAt") or "") else l_set
     return {
         "customers": merged_customers,
         "seq": seq,
+        "settings": merged_settings,
         "syncMeta": {
             "updatedAt": updated_at,
             "deletedCustomers": del_custs,

@@ -526,3 +526,161 @@ body.selecting .hint-line { visibility: hidden; }
   }
 }
 
+
+
+/* ------------------------------------------------------------------ Section Switcher (التفصيل والعملاء / بيع القماش) */
+.section-switcher {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #0e1a2b;
+  border-bottom: 2px solid #c9a227;
+}
+.sec-btn {
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.sec-btn.active {
+  background: #c9a227;
+  color: #0e1a2b;
+  border-color: #c9a227;
+}
+
+/* ------------------------------------------------------------------ Tailor products settings */
+.tailor-prod-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.tailor-prod-row {
+  display: grid;
+  grid-template-columns: 1fr 110px auto;
+  gap: 8px;
+  align-items: center;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.tailor-prod-name {
+  font-weight: 700;
+  color: #0e1a2b;
+}
+.tailor-prod-fee {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 14px;
+  text-align: center;
+}
+.tailor-add-row {
+  display: grid;
+  grid-template-columns: 1fr 100px auto;
+  gap: 8px;
+  align-items: center;
+}
+.tailor-add-row input {
+  padding: 9px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 14px;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------ Operations & Pieces detail */
+.op-clickable {
+  cursor: pointer;
+}
+.op-items-count {
+  display: inline-block;
+  background: #fef3c7;
+  color: #92400e;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.op-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.op-item-row {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.op-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 700;
+  color: #0e1a2b;
+  margin-bottom: 4px;
+}
+.op-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: #475569;
+}
+
+/* ------------------------------------------------------------------ Fabric Sales Section */
+.sales-subtabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sales-subtab {
+  border: 1.5px solid #cbd5e1;
+  background: #fff;
+  color: #0e1a2b;
+  border-radius: 12px;
+  padding: 10px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.sales-subtab.active {
+  background: #0e1a2b;
+  color: #fff;
+  border-color: #0e1a2b;
+}
+.sales-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.sale-card {
+  cursor: pointer;
+}
+.text-danger {
+  color: #b91c1c !important;
+}
+.input-err {
+  border-color: #dc2626 !important;
+  background: #fef2f2 !important;
+}

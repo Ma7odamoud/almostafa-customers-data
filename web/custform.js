@@ -79,7 +79,16 @@
 
   // ------------------------------------------------------------------ ordered items (task 2)
   /** قائمة القطع المطلوبة. cloud = AlMostafaCloud (للأقمشة من السيستم). */
-  function ItemsEditor(host, cloud, onTotals) {
+  function ItemsEditor(host, cloud, onTotals, tailoringProducts) {
+    const products = Array.isArray(tailoringProducts) && tailoringProducts.length
+      ? tailoringProducts
+      : ITEM_TYPES.map((name) => ({ name, fee: 0 }));
+    const productNames = products.map((p) => p.name);
+    const feeFor = (name) => {
+      const found = products.find((p) => p.name === name);
+      return found && Number(found.fee) >= 0 ? Number(found.fee) : 0;
+    };
+
     let seq = 0;
     const list = document.createElement("div");
     list.className = "cf-items";
@@ -113,11 +122,15 @@
     function add(data) {
       const d = data || {};
       const key = ++seq;
-      const isOther = d.itemType && !ITEM_TYPES.includes(d.itemType);
+      const initialType = d.itemType || productNames[0] || "بدلة";
+      const isOther = d.itemType && !productNames.includes(d.itemType);
       const source = d.fabricSource === "CUSTOMER" ? "CUSTOMER" : "STORE";
+      const autoFee = !isOther ? feeFor(initialType) : 0;
+      const initialFee = d.tailorFee != null ? d.tailorFee : (autoFee > 0 ? autoFee : "");
       const card = document.createElement("div");
       card.className = "cf-item";
       card.dataset.key = String(key);
+      card.dataset.feeManual = d.tailorFee != null ? "1" : "0";
       card.innerHTML = `
         <div class="cf-item-head">
           <strong class="cf-item-title">القطعة</strong>
@@ -127,7 +140,7 @@
           <div class="cf-field">
             <label>نوع القطعة <span class="cf-req">*</span></label>
             <select class="cf-type">
-              ${ITEM_TYPES.map((t) => `<option ${d.itemType === t ? "selected" : ""}>${t}</option>`).join("")}
+              ${productNames.map((t) => `<option value="${esc(t)}" ${!isOther && initialType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
               <option value="${OTHER}" ${isOther ? "selected" : ""}>${OTHER} (اكتبها)</option>
             </select>
             <input type="text" class="cf-type-other ${isOther ? "" : "hidden"}" maxlength="60" placeholder="اكتب نوع القطعة، مثلاً: قميص" value="${isOther ? esc(d.itemType) : ""}" />
@@ -165,7 +178,8 @@
           </div>
           <div class="cf-field">
             <label>تكلفة الترزي</label>
-            <input type="text" inputmode="decimal" class="cf-fee" placeholder="بالجنيه" value="${esc(d.tailorFee == null ? "" : d.tailorFee)}" />
+            <input type="text" inputmode="decimal" class="cf-fee" placeholder="تلقائي من الإعدادات" value="${esc(initialFee)}" />
+            <div class="cf-hint cf-fee-hint">${autoFee > 0 && d.tailorFee == null ? "تلقائي من الإعدادات" : ""}</div>
             <div class="cf-err" data-err="fee"></div>
           </div>
         </div>
@@ -184,8 +198,16 @@
         onTotals && onTotals();
       });
       $q(".cf-type").addEventListener("change", () => {
-        $q(".cf-type-other").classList.toggle("hidden", $q(".cf-type").value !== OTHER);
-        if ($q(".cf-type").value === OTHER) $q(".cf-type-other").focus();
+        const val = $q(".cf-type").value;
+        $q(".cf-type-other").classList.toggle("hidden", val !== OTHER);
+        if (val === OTHER) {
+          $q(".cf-type-other").focus();
+        } else if (card.dataset.feeManual !== "1") {
+          const f = feeFor(val);
+          $q(".cf-fee").value = f > 0 ? String(f) : "";
+          $q(".cf-fee-hint").textContent = f > 0 ? "تلقائي من الإعدادات" : "";
+        }
+        onTotals && onTotals();
       });
       card.querySelectorAll(`input[name="cf-src-${key}"]`).forEach((r) =>
         r.addEventListener("change", () => {
@@ -203,7 +225,11 @@
       $q(".cf-fabric").addEventListener("change", info);
       $q(".cf-meters").addEventListener("input", info);
       $q(".cf-price").addEventListener("input", () => onTotals && onTotals());
-      $q(".cf-fee").addEventListener("input", () => onTotals && onTotals());
+      $q(".cf-fee").addEventListener("input", () => {
+        card.dataset.feeManual = "1";
+        $q(".cf-fee-hint").textContent = "";
+        onTotals && onTotals();
+      });
 
       function info() {
         const f = cloud && cloud.fabric(Number($q(".cf-fabric").value));
@@ -274,7 +300,8 @@
         const price = num($q(".cf-price").value);
         const fee = num($q(".cf-fee").value);
         const notes = $q(".cf-notes").value.trim();
-        const blank = !fabricId && meters == null && price == null && fee == null && !notes && !$q(".cf-fabric-name").value.trim();
+        const manualFee = card.dataset.feeManual === "1" && fee != null;
+        const blank = !fabricId && meters == null && price == null && !manualFee && !notes && !$q(".cf-fabric-name").value.trim();
         if (blank && (!required || cards.length > 1) && typeSel !== OTHER) return;
         const before = errors;
         if (!itemType) setErr("type", "اكتب نوع القطعة");
@@ -355,7 +382,7 @@
       ${close}`;
   }
 
-  function wireOrderSection(root, prefix, cloud) {
+  function wireOrderSection(root, prefix, cloud, tailoringProducts) {
     const $q = (sel) => root.querySelector(sel);
     let editor = null;
     const update = () => {
@@ -364,7 +391,7 @@
       $q(".cf-total").textContent = money(t);
       $q(".cf-remaining").textContent = money(Math.round((t - paid) * 100) / 100);
     };
-    editor = ItemsEditor($q(`.${prefix}-items`), cloud, () => update());
+    editor = ItemsEditor($q(`.${prefix}-items`), cloud, () => update(), tailoringProducts);
     $q(".cf-paid").addEventListener("input", update);
     update();
 
@@ -512,7 +539,7 @@
         </div>
       </form>`;
     const form = host.querySelector("form");
-    const order = c ? null : wireOrderSection(form, "cf-new", opts.cloud);
+    const order = c ? null : wireOrderSection(form, "cf-new", opts.cloud, opts.tailoringProducts);
     if (c && c.deliveryDate && order) form.querySelector(".cf-due").value = c.deliveryDate;
     form.querySelector(".cf-cancel").addEventListener("click", () => opts.onCancel && opts.onCancel());
     wireNextKey(form);
@@ -576,7 +603,7 @@
         </div>
       </form>`;
     const form = host.querySelector("form");
-    const order = wireOrderSection(form, "cf-ord", opts.cloud);
+    const order = wireOrderSection(form, "cf-ord", opts.cloud, opts.tailoringProducts);
     if (opts.customer.deliveryDate && opts.customer.deliveryDate >= todayIso()) form.querySelector(".cf-due").value = opts.customer.deliveryDate;
     form.querySelector(".cf-cancel").addEventListener("click", () => opts.onCancel && opts.onCancel());
     let saving = false;
@@ -600,30 +627,83 @@
     return { refreshFabrics: () => order.editor.refreshFabrics() };
   }
 
-  /**
-   * القطع → معاملات التطبيق (معاملة لكل قطعة، كلهم بنفس رقم الزيارة).
-   * المدفوع بيتوزع على القطع بالترتيب، فإجمالي المدفوع والباقي للعميل مظبوطين.
-   */
-  function itemsToTransactions(order, visitId) {
-    let left = Number(order.deposit || 0);
-    return order.items.map((it) => {
-      const paid = Math.min(left, it.price);
-      left = Math.round((left - paid) * 100) / 100;
-      return {
-        date: order.orderDate || todayIso(),
-        item: it.itemType,
-        fabric: it.fabricName || "",
-        meters: it.meters === "" || it.meters == null ? "" : String(it.meters),
-        total: it.price,
-        paid,
-        note: it.notes || "",
-        visitId,
-        fabricId: it.fabricId || null,
-        fabricSource: it.fabricSource,
-        tailorFee: it.tailorFee || 0,
-      };
-    });
+  /** ملخص نصي قصير لقطع العملية (مثلاً: «بدلة (×3) + بنطلون»). */
+  function summarizeOrderItems(items) {
+    const counts = new Map();
+    for (const it of items || []) {
+      const name = String(it.itemType || it.item || "أخرى").trim() || "أخرى";
+      counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    const parts = [];
+    for (const [name, n] of counts.entries()) {
+      parts.push(n > 1 ? `${name} (×${n})` : name);
+    }
+    return (parts.join(" + ") || "طلب تفصيل").slice(0, 60);
   }
 
-  global.AlMostafaForms = { mountCustomerForm, mountOrderForm, itemsToTransactions, splitPhone, combinePhone, ITEM_TYPES, UPPER, LOWER };
+  /**
+   * العملية كلها → معاملة واحدة بس بتفاصيل القطع جواها.
+   * العربون بيتسجل على إجمالي العملية كاملة، مش على قطعة واحدة.
+   */
+  function orderToTransaction(order, visitId) {
+    const items = (order.items || []).map((it) => ({
+      itemType: it.itemType || "أخرى",
+      fabricSource: it.fabricSource === "CUSTOMER" ? "CUSTOMER" : "STORE",
+      fabricId: it.fabricId || null,
+      fabricName: it.fabricName || "",
+      meters: it.meters === "" || it.meters == null ? "" : String(it.meters),
+      price: Number(it.price || 0),
+      tailorFee: Number(it.tailorFee || 0),
+      notes: it.notes || "",
+    }));
+    const total = Math.round(items.reduce((a, it) => a + it.price, 0) * 100) / 100;
+    const tailorFee = Math.round(items.reduce((a, it) => a + it.tailorFee, 0) * 100) / 100;
+    const paid = Math.round(Number(order.deposit || 0) * 100) / 100;
+    const fabricNames = [...new Set(items.map((it) => it.fabricName).filter(Boolean))].join("، ");
+    let sumMeters = 0;
+    let hasMeters = false;
+    for (const it of items) {
+      const m = num(it.meters);
+      if (m > 0) {
+        sumMeters += m;
+        hasMeters = true;
+      }
+    }
+    const first = items[0] || {};
+    return {
+      date: order.orderDate || todayIso(),
+      dueDate: order.dueDate || "",
+      item: summarizeOrderItems(items),
+      fabric: fabricNames,
+      meters: hasMeters ? String(Math.round(sumMeters * 100) / 100) : "",
+      total,
+      paid,
+      note: order.notes || (items.length === 1 ? first.notes || "" : ""),
+      visitId,
+      fabricId: items.length === 1 ? first.fabricId || null : null,
+      fabricSource: items.length === 1 ? first.fabricSource : undefined,
+      tailorFee,
+      items,
+    };
+  }
+
+  /**
+   * القطع → معاملات التطبيق (للتوافق مع الكود القديم فقط؛ الجديد يستخدم orderToTransaction).
+   */
+  function itemsToTransactions(order, visitId) {
+    return [orderToTransaction(order, visitId)];
+  }
+
+  global.AlMostafaForms = {
+    mountCustomerForm,
+    mountOrderForm,
+    orderToTransaction,
+    itemsToTransactions,
+    summarizeOrderItems,
+    splitPhone,
+    combinePhone,
+    ITEM_TYPES,
+    UPPER,
+    LOWER,
+  };
 })(typeof window !== "undefined" ? window : globalThis);

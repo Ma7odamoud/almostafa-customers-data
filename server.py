@@ -276,6 +276,12 @@ def make_handler(ctx: AppContext):
                     self._send_json(200, {"ok": True})
                     return
 
+                if path == "/api/settings":
+                    body = self._read_json_body()
+                    saved = ctx.store.update_settings(body if isinstance(body, dict) else {})
+                    self._send_json(200, saved)
+                    return
+
                 m_cust = re.fullmatch(r"/api/customers/(\d+)", path)
                 if m_cust:
                     cid = int(m_cust.group(1))
