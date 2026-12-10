@@ -81,7 +81,15 @@
   }
 
   function num(v) {
-    const n = Number(String(v == null ? "" : v).replace(/,/g, "."));
+    if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+    let s = String(v == null ? "" : v)
+      .trim()
+      .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+      .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+      .replace(/٬/g, "");
+    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, "");
+    else s = s.replace(/,/g, ".");
+    const n = Number(s);
     return Number.isFinite(n) ? n : 0;
   }
 
@@ -618,8 +626,15 @@
         c.sysId = r.id;
         c.sysUid = uid;
         if (!pendingFor(c.id) && !linkedByPhone) {
-          // التعديل اللي في السيستم هو الأحدث (تعديلات التطبيق اللي لسه ما اتبعتتش بتكسب)
-          if (!r.measurements) fields.measurements = c.measurements || parseMeasurements(null);
+          // التعديل اللي في السيستم هو الأحدث، لكن عمرنا ما نمسح مقاس أو ملاحظة موجودة على الموبايل بقيمة فاضية
+          const mergedMeas = { ...parseMeasurements(null), ...(c.measurements || {}) };
+          for (const k of MEASUREMENT_KEYS) {
+            if (fields.measurements[k]) mergedMeas[k] = fields.measurements[k];
+          }
+          fields.measurements = mergedMeas;
+          for (const fk of ["notes", "jacketNotes", "trouserNotes", "jacketTailor", "trouserTailor", "shirtTailor"]) {
+            if (!fields[fk] && c[fk]) fields[fk] = c[fk];
+          }
           Object.assign(c, fields);
         }
         changedList.set(c.id, c);

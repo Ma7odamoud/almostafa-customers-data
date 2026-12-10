@@ -48,19 +48,21 @@ function getTailoringProducts() {
 
 function groupCustomerOperations(transactions) {
   const ops = [];
-  const byVisit = new Map();
+  const byKey = new Map();
   for (const tx of transactions || []) {
-    if (tx.visitId && !Array.isArray(tx.items)) {
-      let grp = byVisit.get(tx.visitId);
-      if (!grp) {
-        grp = { visitId: tx.visitId, txs: [] };
-        byVisit.set(tx.visitId, grp);
-        ops.push(grp);
-      }
-      grp.txs.push(tx);
-    } else {
+    if (Array.isArray(tx.items) && tx.items.length) {
       ops.push({ visitId: tx.visitId || null, txs: [tx] });
+      continue;
     }
+    const grpKey = tx.date ? `d:${tx.date}` : tx.visitId ? `v:${tx.visitId}` : `t:${tx.id}`;
+    let grp = byKey.get(grpKey);
+    if (!grp) {
+      grp = { visitId: tx.visitId || null, txs: [] };
+      byKey.set(grpKey, grp);
+      ops.push(grp);
+    }
+    if (!grp.visitId && tx.visitId) grp.visitId = tx.visitId;
+    grp.txs.push(tx);
   }
   return ops
     .map((g) => {
@@ -79,6 +81,7 @@ function groupCustomerOperations(transactions) {
             price: Number(tx.total || 0),
             tailorFee: Number(tx.tailorFee || 0),
             notes: tx.note || "",
+            visitId: tx.visitId || null,
           });
         }
       }
@@ -1009,6 +1012,7 @@ function openOperationDetailModal(customer, op) {
           ${it.meters ? `<span>${escapeHtml(it.meters)} متر</span>` : ""}
           ${it.tailorFee ? `<span>أجر الترزي: ${formatMoney(it.tailorFee)} ج.م</span>` : ""}
           ${it.notes ? `<span>ملاحظة: ${escapeHtml(it.notes)}</span>` : ""}
+          ${it.visitId && op.txs.length > 1 ? systemBadge(it) : ""}
         </div>
       </div>
     `
@@ -1077,6 +1081,7 @@ async function saveEditPaidForm(e) {
   const ids = new Set(op.txs.map((t) => t.id));
   const targets = cust.transactions.filter((t) => ids.has(t.id));
   let left = newPaid;
+  const byVisitPaid = new Map();
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i];
     const share = targets.length === 1 || i === targets.length - 1 ? left : Math.min(left, Number(t.total || 0));
@@ -1088,9 +1093,12 @@ async function saveEditPaidForm(e) {
     });
     const idx = cust.transactions.findIndex((x) => x.id === updated.id);
     if (idx !== -1) cust.transactions[idx] = updated;
+    if (updated.visitId) {
+      byVisitPaid.set(updated.visitId, Math.round(((byVisitPaid.get(updated.visitId) || 0) + rounded) * 100) / 100);
+    }
   }
-  if (op.visitId && newPaid !== Number(op.paid || 0)) {
-    cloud.queueSetPaid(op.visitId, newPaid, todayIso());
+  for (const [vId, vPaid] of byVisitPaid.entries()) {
+    cloud.queueSetPaid(vId, vPaid, todayIso());
   }
   state.editingPaid = null;
   closeModal("modal-edit-paid");

@@ -48,22 +48,25 @@ function getTailoringProducts() {
   return Array.isArray(list) && list.length ? list : DEFAULT_TAILORING_PRODUCTS;
 }
 
-/** تجميع معاملات العميل بحيث أي طلب فيه أكتر من قطعة يظهر كعملية واحدة (حتى للبيانات القديمة). */
+/** تجميع معاملات العميل بحيث أي طلب فيه أكتر من قطعة (أو معاملات قديمة في نفس اليوم) يظهر كعملية واحدة. */
 function groupCustomerOperations(transactions) {
   const ops = [];
-  const byVisit = new Map();
+  const byKey = new Map();
   for (const tx of transactions || []) {
-    if (tx.visitId && !Array.isArray(tx.items)) {
-      let grp = byVisit.get(tx.visitId);
-      if (!grp) {
-        grp = { visitId: tx.visitId, txs: [] };
-        byVisit.set(tx.visitId, grp);
-        ops.push(grp);
-      }
-      grp.txs.push(tx);
-    } else {
+    if (Array.isArray(tx.items) && tx.items.length) {
       ops.push({ visitId: tx.visitId || null, txs: [tx] });
+      continue;
     }
+    // المعاملات القديمة اللي اتسجلت قطعة قطعة في نفس اليوم تتجمع في عملية واحدة
+    const grpKey = tx.date ? `d:${tx.date}` : tx.visitId ? `v:${tx.visitId}` : `t:${tx.id}`;
+    let grp = byKey.get(grpKey);
+    if (!grp) {
+      grp = { visitId: tx.visitId || null, txs: [] };
+      byKey.set(grpKey, grp);
+      ops.push(grp);
+    }
+    if (!grp.visitId && tx.visitId) grp.visitId = tx.visitId;
+    grp.txs.push(tx);
   }
   return ops
     .map((g) => {
@@ -82,6 +85,7 @@ function groupCustomerOperations(transactions) {
             price: Number(tx.total || 0),
             tailorFee: Number(tx.tailorFee || 0),
             notes: tx.note || "",
+            visitId: tx.visitId || null,
           });
         }
       }
@@ -1074,6 +1078,7 @@ function openOperationDetailModal(customer, op) {
           ${it.meters ? `<span>${escapeHtml(it.meters)} متر</span>` : ""}
           ${it.tailorFee ? `<span>أجر الترزي: ${formatMoney(it.tailorFee)} ج.م</span>` : ""}
           ${it.notes ? `<span>ملاحظة: ${escapeHtml(it.notes)}</span>` : ""}
+          ${it.visitId && op.txs.length > 1 ? systemBadge(it) : ""}
         </div>
       </div>
     `
@@ -1163,8 +1168,13 @@ async function saveEditPaidForm(e) {
   }
   cust.updatedAt = ts;
   await persistLocalAndSync();
-  if (op.visitId && newPaid !== Number(op.paid || 0)) {
-    cloud.queueSetPaid(op.visitId, newPaid, todayIso());
+  const byVisitPaid = new Map();
+  for (const t of targets) {
+    if (!t.visitId) continue;
+    byVisitPaid.set(t.visitId, Math.round(((byVisitPaid.get(t.visitId) || 0) + Number(t.paid || 0)) * 100) / 100);
+  }
+  for (const [vId, vPaid] of byVisitPaid.entries()) {
+    cloud.queueSetPaid(vId, vPaid, todayIso());
   }
   state.editingPaid = null;
   closeModal("modal-edit-paid");
