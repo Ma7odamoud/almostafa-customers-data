@@ -521,6 +521,7 @@
             reversal_reason: s.reversal_reason,
             notes: s.notes,
             app_msg_id: s.app_msg_id ? String(s.app_msg_id).toLowerCase() : null,
+            source: s.source || "SALE",
             fabric_names: s.fabric_names || "",
             lines,
           };

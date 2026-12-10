@@ -510,7 +510,8 @@
           const key = s.id != null ? `id:${s.id}` : `msg:${s.app_msg_id}`;
           const info = s._pending && s.app_msg_id ? cloud.saleInfo(s.app_msg_id) : null;
           let badge = "";
-          if (s.reversal_of_id) badge = `<span class="cf-badge wait">إلغاء ${esc(s.reversal_of_no || "")}</span>`;
+          if (s.source === "TAILORING") badge = `<span class="cf-badge good">تفصيل</span>`;
+          else if (s.reversal_of_id) badge = `<span class="cf-badge wait">إلغاء ${esc(s.reversal_of_no || "")}</span>`;
           else if (s.reversed_by_id) badge = `<span class="cf-badge bad">ملغاة</span>`;
           else if (info) badge = `<span class="cf-badge ${info.tone}">${esc(info.label)}</span>`;
           return `
@@ -569,13 +570,14 @@
         closeSaleDetail();
         return;
       }
-      $q("#sale-detail-title").textContent = `فاتورة بيع ${s.invoice_no || ""}`;
+      const isTailoring = s.source === "TAILORING";
+      $q("#sale-detail-title").textContent = isTailoring ? `قماش من طلب التفصيل ${s.invoice_no || ""}` : `فاتورة بيع ${s.invoice_no || ""}`;
       const sLines = s.lines || [];
       const some = pickedLines.size > 0 && pickedLines.size < sLines.length;
       const counted = some ? sLines.filter((l) => pickedLines.has(l.id)) : sLines;
       const sum = (k) => counted.reduce((a, l) => a + Number(l[k] || 0), 0);
       const allTicked = sLines.length > 0 && pickedLines.size === sLines.length;
-      const canReverse = !s.reversal_of_id && !s.reversed_by_id;
+      const canReverse = !isTailoring && !s.reversal_of_id && !s.reversed_by_id;
 
       const body = $q("#sale-detail-body");
       body.innerHTML = `
@@ -585,6 +587,7 @@
           ${s.customer_name ? `<span class="meta-chip">العميل: ${esc(s.customer_name)}</span>` : ""}
           ${s.customer_phone ? `<span class="meta-chip" dir="ltr">${esc(s.customer_phone)}</span>` : ""}
         </div>
+        ${isTailoring ? `<div class="notice-box">القماش ده جاي من طلب التفصيل ${esc(s.invoice_no || "")} — ظاهر هنا بسعره للمتابعة، ومش متسجل كفاتورة بيع منفصلة (الحسبة تبع التفصيل).</div>` : ""}
         ${s.reversal_of_id ? `<div class="notice-box">هذه فاتورة إلغاء للفاتورة ${esc(s.reversal_of_no || "")}. السبب: ${esc(s.reversal_reason || "")}</div>` : ""}
         ${s.reversed_by_id ? `<div class="notice-box">تم إلغاء هذه الفاتورة بالقيد ${esc(s.reversed_by_no || "")}.</div>` : ""}
 
