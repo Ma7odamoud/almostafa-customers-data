@@ -27,6 +27,15 @@ const MEASUREMENT_KEYS = [
 
 const ALLOWED_ORDER_TYPES = ["بدلة", "جلابية", "قميص", "بنطلون", "جاكيت", "بليزر", "أخرى"];
 
+const DEFAULT_TAILORING_PRODUCTS = [
+  { name: "بدلة", fee: 0 },
+  { name: "جلابية", fee: 0 },
+  { name: "بنطلون", fee: 0 },
+  { name: "جاكيت", fee: 0 },
+  { name: "قميص", fee: 0 },
+  { name: "بليزر", fee: 0 },
+];
+
 /** أرقام العملاء اللي جايين من السيستم بتبدأ من هنا (نفس الرقم على كل الأجهزة)، ومبتدخلش في حساب seq. */
 const SYSTEM_ID_BASE = 8000000000000000;
 
@@ -39,7 +48,49 @@ function systemLinkFields(c) {
   return out;
 }
 
-/** بيانات القطعة اللي بتربطها بطلب السيستم: رقم الزيارة، القماش من المخزن، تكلفة الترزي. */
+function normalizeItems(rawItems) {
+  if (!Array.isArray(rawItems) || !rawItems.length) return null;
+  const out = [];
+  for (const it of rawItems) {
+    if (!it || typeof it !== "object") continue;
+    const itemType = toStr(it.itemType || it.item || "أخرى").trim().slice(0, 60) || "أخرى";
+    const src = toStr(it.fabricSource || "").trim().toUpperCase();
+    const row = {
+      itemType,
+      fabricSource: src === "CUSTOMER" ? "CUSTOMER" : "STORE",
+      fabricId: Number.isInteger(it.fabricId) && it.fabricId > 0 ? it.fabricId : null,
+      fabricName: toStr(it.fabricName || it.fabric || "").trim().slice(0, 150),
+      meters: toStr(it.meters ?? "").trim(),
+      price: toNum(Number(it.price ?? it.total ?? 0), "سعر القطعة"),
+      tailorFee: toNum(Number(it.tailorFee ?? 0), "تكلفة الترزي"),
+      notes: toStr(it.notes || it.note || "").trim().slice(0, 500),
+    };
+    out.push(row);
+  }
+  return out.length ? out : null;
+}
+
+function normalizeSettings(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  let list = [];
+  if (Array.isArray(src.tailoringProducts) && src.tailoringProducts.length) {
+    const seen = new Set();
+    for (const p of src.tailoringProducts) {
+      if (!p || typeof p !== "object") continue;
+      const name = toStr(p.name || "").trim().slice(0, 60);
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      const feeNum = Number(p.fee ?? 0);
+      list.push({ name, fee: Number.isFinite(feeNum) && feeNum >= 0 ? Math.round(feeNum * 100) / 100 : 0 });
+    }
+  }
+  if (!list.length) list = DEFAULT_TAILORING_PRODUCTS.map((p) => ({ ...p }));
+  const out = { tailoringProducts: list };
+  if (src.updatedAt) out.updatedAt = toStr(src.updatedAt);
+  return out;
+}
+
+/** بيانات القطعة/العملية اللي بتربطها بطلب السيستم: رقم الزيارة، القماش من المخزن، تكلفة الترزي، والقطع. */
 function orderLinkFields(tx) {
   const out = {};
   const visit = toStr(tx.visitId || "").trim().toLowerCase();
@@ -48,6 +99,10 @@ function orderLinkFields(tx) {
   const src = toStr(tx.fabricSource || "").trim().toUpperCase();
   if (src === "STORE" || src === "CUSTOMER") out.fabricSource = src;
   if (tx.tailorFee !== undefined && tx.tailorFee !== null && tx.tailorFee !== "") out.tailorFee = toNum(Number(tx.tailorFee), "تكلفة الترزي");
+  const due = toStr(tx.dueDate || "").trim();
+  if (due) out.dueDate = due;
+  const items = normalizeItems(tx.items);
+  if (items) out.items = items;
   return out;
 }
 
@@ -84,6 +139,7 @@ function emptyDatabase() {
   return {
     customers: [],
     seq: 1,
+    settings: normalizeSettings(null),
     syncMeta: {
       updatedAt: new Date().toISOString(),
       deletedCustomers: {},
@@ -206,6 +262,7 @@ function validateAndNormalizeData(raw) {
   const out = {
     customers,
     seq: Math.max(raw.seq, maxId + 1),
+    settings: normalizeSettings(raw.settings),
   };
   if (raw.syncMeta && typeof raw.syncMeta === "object") {
     out.syncMeta = {
@@ -295,10 +352,14 @@ function mergeDatabases(local, remote) {
   const updatedAt = [lMeta.updatedAt || "", rMeta.updatedAt || "", new Date().toISOString()]
     .sort()
     .pop();
+  const lSet = normalizeSettings(local.settings);
+  const rSet = normalizeSettings(remote.settings);
+  const mergedSettings = String(rSet.updatedAt || "") > String(lSet.updatedAt || "") ? rSet : lSet;
 
   return {
     customers: mergedCustomers,
     seq,
+    settings: mergedSettings,
     syncMeta: {
       updatedAt,
       deletedCustomers: delCusts,

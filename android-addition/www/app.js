@@ -28,7 +28,105 @@ const state = {
   selectedCustomerId: null,
   selectMode: false, // تحديد أكتر من عميل للمسح
   picked: new Set(),
+  section: "tailoring", // "tailoring" | "fabrics"
+  editingPaid: null, // { customerId, op }
 };
+
+let salesView = null;
+let expensesView = null;
+
+const DEFAULT_TAILORING_PRODUCTS = [
+  { name: "بدلة", fee: 0 },
+  { name: "جلابية", fee: 0 },
+  { name: "بنطلون", fee: 0 },
+  { name: "جاكيت", fee: 0 },
+  { name: "قميص", fee: 0 },
+  { name: "بليزر", fee: 0 },
+];
+
+function getTailoringProducts() {
+  const list = state.db && state.db.settings && state.db.settings.tailoringProducts;
+  return Array.isArray(list) && list.length ? list : DEFAULT_TAILORING_PRODUCTS;
+}
+
+/** تجميع معاملات العميل بحيث أي طلب فيه أكتر من قطعة (أو معاملات قديمة في نفس اليوم) يظهر كعملية واحدة. */
+function groupCustomerOperations(transactions) {
+  const ops = [];
+  const byKey = new Map();
+  for (const tx of transactions || []) {
+    if (Array.isArray(tx.items) && tx.items.length) {
+      ops.push({ visitId: tx.visitId || null, txs: [tx] });
+      continue;
+    }
+    // المعاملات القديمة اللي اتسجلت قطعة قطعة في نفس اليوم تتجمع في عملية واحدة
+    const grpKey = tx.date ? `d:${tx.date}` : tx.visitId ? `v:${tx.visitId}` : `t:${tx.id}`;
+    let grp = byKey.get(grpKey);
+    if (!grp) {
+      grp = { visitId: tx.visitId || null, txs: [] };
+      byKey.set(grpKey, grp);
+      ops.push(grp);
+    }
+    if (!grp.visitId && tx.visitId) grp.visitId = tx.visitId;
+    grp.txs.push(tx);
+  }
+  return ops
+    .map((g) => {
+      const first = g.txs[0];
+      let items = [];
+      for (const tx of g.txs) {
+        if (Array.isArray(tx.items) && tx.items.length) {
+          items.push(...tx.items);
+        } else {
+          items.push({
+            itemType: tx.item || "أخرى",
+            fabricSource: tx.fabricSource || "STORE",
+            fabricId: tx.fabricId || null,
+            fabricName: tx.fabric || "",
+            meters: tx.meters || "",
+            price: Number(tx.total || 0),
+            tailorFee: Number(tx.tailorFee || 0),
+            notes: tx.note || "",
+            visitId: tx.visitId || null,
+          });
+        }
+      }
+      const total = Math.round(g.txs.reduce((a, t) => a + Number(t.total || 0), 0) * 100) / 100;
+      const paid = Math.round(g.txs.reduce((a, t) => a + Number(t.paid || 0), 0) * 100) / 100;
+      const balance = Math.round((total - paid) * 100) / 100;
+      const title =
+        items.length > 1 && window.AlMostafaForms && window.AlMostafaForms.summarizeOrderItems
+          ? window.AlMostafaForms.summarizeOrderItems(items)
+          : first.item || "طلب تفصيل";
+      const fabrics = [...new Set(items.map((it) => it.fabricName).filter(Boolean))].join("، ");
+      let sumMeters = 0;
+      let hasMeters = false;
+      for (const it of items) {
+        const m = Number(String(it.meters || "").replace(/,/g, "."));
+        if (Number.isFinite(m) && m > 0) {
+          sumMeters += m;
+          hasMeters = true;
+        }
+      }
+      const notes = [...new Set(g.txs.map((t) => (t.note || "").trim()).filter(Boolean))].join(" • ");
+      return {
+        key: g.visitId ? `v:${g.visitId}` : `t:${first.id}`,
+        primaryTx: first,
+        txs: g.txs,
+        visitId: g.visitId,
+        date: first.date || "",
+        dueDate: first.dueDate || "",
+        title,
+        fabric: fabrics,
+        meters: hasMeters ? String(Math.round(sumMeters * 100) / 100) : first.meters || "",
+        total,
+        paid,
+        balance,
+        note: notes,
+        items,
+      };
+    })
+    .sort((a, b) => (b.date || "").localeCompare(a.date || "") || b.primaryTx.id - a.primaryTx.id);
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -450,50 +548,74 @@ function renderSelectedCustomer() {
   $("detail-notes-wrap").classList.toggle("hidden", !combinedNotes);
   $("detail-notes").textContent = combinedNotes;
 
-  const txs = [...(customer.transactions || [])].sort((a, b) =>
-    (b.date || "").localeCompare(a.date || "")
-  );
+  const ops = groupCustomerOperations(customer.transactions || []);
 
   const box = $("customer-tx-cards");
-  if (txs.length === 0) {
+  if (ops.length === 0) {
     box.innerHTML = `<p class="empty-line">لسه مفيش طلبات للعميل ده.</p>`;
     return;
   }
 
-  box.innerHTML = txs
-    .map((tx) => {
-      const bal = Number(tx.total || 0) - Number(tx.paid || 0);
+  box.innerHTML = ops
+    .map((op, idx) => {
+      const countBadge = op.items.length > 1 ? `<span class="op-items-count">${op.items.length} قطع</span>` : "";
       return `
-        <div class="tx-card">
+        <div class="tx-card op-clickable" data-op-idx="${idx}">
           <div class="tx-card-top">
-            <span class="tx-item">${escapeHtml(tx.item)}</span>
-            <span class="tx-date">${escapeHtml(tx.date)}</span>
+            <span class="tx-item">${escapeHtml(op.title)} ${countBadge}</span>
+            <span class="tx-date">${escapeHtml(op.date)}</span>
           </div>
           <div class="tx-card-sub">
-            ${tx.fabric ? `<span>القماش: ${escapeHtml(tx.fabric)}</span>` : ""}
-            ${tx.meters ? `<span>${escapeHtml(tx.meters)} متر</span>` : ""}
-            ${tx.note ? `<span>ملاحظة: ${escapeHtml(tx.note)}</span>` : ""}
-            ${systemBadge(tx)}
+            ${op.fabric ? `<span>القماش: ${escapeHtml(op.fabric)}</span>` : ""}
+            ${op.meters ? `<span>${escapeHtml(op.meters)} متر</span>` : ""}
+            ${op.note ? `<span>ملاحظة: ${escapeHtml(op.note)}</span>` : ""}
+            ${systemBadge(op.primaryTx)}
           </div>
           <div class="tx-card-money">
-            <span>الإجمالي<strong>${formatMoney(tx.total)}</strong></span>
-            <span>المدفوع<strong class="text-success">${formatMoney(tx.paid)}</strong></span>
-            <span>المتبقي<strong class="${bal > 0 ? "text-gold" : ""}">${formatMoney(bal)}</strong></span>
+            <span>الإجمالي<strong>${formatMoney(op.total)}</strong></span>
+            <span>المدفوع<strong class="text-success">${formatMoney(op.paid)}</strong></span>
+            <span>المتبقي<strong class="${op.balance > 0 ? "text-gold" : ""}">${formatMoney(op.balance)}</strong></span>
           </div>
           <div class="tx-card-actions">
-            <button class="btn btn-navy-outline btn-sm" data-edit-tx="${tx.id}">${icon("edit")}<span>تعديل</span></button>
-            <button class="btn btn-danger-outline btn-sm" data-del-tx="${tx.id}">${icon("trash")}<span>حذف</span></button>
+            <button class="btn btn-gold btn-sm" data-edit-paid="${idx}">${icon("edit")}<span>تعديل المدفوع</span></button>
+            <button class="btn btn-navy-outline btn-sm" data-open-op="${idx}"><span>التفاصيل</span></button>
+            ${op.txs.length === 1 && (!op.primaryTx.items || op.primaryTx.items.length <= 1) ? `<button class="btn btn-navy-outline btn-sm" data-edit-tx="${op.primaryTx.id}">${icon("edit")}<span>تعديل</span></button>` : ""}
+            <button class="btn btn-danger-outline btn-sm" data-del-op="${idx}">${icon("trash")}<span>حذف</span></button>
           </div>
         </div>
       `;
     })
     .join("");
 
-  box.querySelectorAll("[data-edit-tx]").forEach((btn) => {
-    btn.addEventListener("click", () => openTxModal(customer.id, Number(btn.dataset.editTx)));
+  box.querySelectorAll("[data-open-op]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openOperationDetailModal(customer, ops[Number(btn.dataset.openOp)]);
+    });
   });
-  box.querySelectorAll("[data-del-tx]").forEach((btn) => {
-    btn.addEventListener("click", () => deleteTransaction(Number(btn.dataset.delTx)));
+  box.querySelectorAll("[data-op-idx]").forEach((card) => {
+    card.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;
+      openOperationDetailModal(customer, ops[Number(card.dataset.opIdx)]);
+    });
+  });
+  box.querySelectorAll("[data-edit-paid]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openEditPaidModal(customer.id, ops[Number(btn.dataset.editPaid)]);
+    });
+  });
+  box.querySelectorAll("[data-edit-tx]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openTxModal(customer.id, Number(btn.dataset.editTx));
+    });
+  });
+  box.querySelectorAll("[data-del-op]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      deleteOperation(ops[Number(btn.dataset.delOp)]);
+    });
   });
 }
 
@@ -504,26 +626,28 @@ function renderGlobalTransactions() {
 
   const rows = [];
   for (const c of state.db.customers || []) {
-    for (const tx of c.transactions || []) {
-      const balance = Number(tx.total || 0) - Number(tx.paid || 0);
-      if (typeFilter && tx.item !== typeFilter) continue;
-      if (unpaidOnly && balance <= 0) continue;
+    for (const op of groupCustomerOperations(c.transactions || [])) {
+      if (typeFilter) {
+        const hasType = op.items.some((it) => it.itemType === typeFilter) || op.title === typeFilter;
+        if (!hasType) continue;
+      }
+      if (unpaidOnly && op.balance <= 0) continue;
       if (query) {
-        const hay = [c.name, c.phone, tx.date, tx.item, tx.fabric, tx.note]
+        const hay = [c.name, c.phone, op.date, op.title, op.fabric, op.note, ...op.items.map((it) => `${it.itemType} ${it.fabricName}`)]
           .join(" ")
           .toLowerCase();
         if (!hay.includes(query)) continue;
       }
-      rows.push({ customer: c, tx, balance });
+      rows.push({ customer: c, op });
     }
   }
-  rows.sort((a, b) => (b.tx.date || "").localeCompare(a.tx.date || ""));
+  rows.sort((a, b) => (b.op.date || "").localeCompare(a.op.date || ""));
 
   let sumTotal = 0;
   let sumPaid = 0;
   for (const r of rows) {
-    sumTotal += Number(r.tx.total || 0);
-    sumPaid += Number(r.tx.paid || 0);
+    sumTotal += Number(r.op.total || 0);
+    sumPaid += Number(r.op.paid || 0);
   }
   $("global-stat-count").textContent = String(rows.length);
   $("global-stat-total").textContent = formatMoney(sumTotal);
@@ -538,21 +662,23 @@ function renderGlobalTransactions() {
 
   box.innerHTML = rows
     .map(
-      ({ customer, tx, balance }) => `
-      <div class="tx-card">
+      ({ customer, op }, idx) => `
+      <div class="tx-card op-clickable" data-global-op="${idx}">
         <div class="tx-card-top">
           <a href="#" class="tx-cust-link" data-jump-cust="${customer.id}">${escapeHtml(customer.name)} ${icon("back")}</a>
-          <span class="tx-date">${escapeHtml(tx.date)}</span>
+          <span class="tx-date">${escapeHtml(op.date)}</span>
         </div>
         <div class="tx-card-sub">
-          <span class="tx-item">${escapeHtml(tx.item)}</span>
-          ${tx.fabric ? `<span>${escapeHtml(tx.fabric)}</span>` : ""}
-          ${tx.meters ? `<span>${escapeHtml(tx.meters)} متر</span>` : ""}
+          <span class="tx-item">${escapeHtml(op.title)}</span>
+          ${op.items.length > 1 ? `<span class="op-items-count">${op.items.length} قطع</span>` : ""}
+          ${op.fabric ? `<span>${escapeHtml(op.fabric)}</span>` : ""}
+          ${op.meters ? `<span>${escapeHtml(op.meters)} متر</span>` : ""}
+          ${systemBadge(op.primaryTx)}
         </div>
         <div class="tx-card-money">
-          <span>الإجمالي<strong>${formatMoney(tx.total)}</strong></span>
-          <span>المدفوع<strong class="text-success">${formatMoney(tx.paid)}</strong></span>
-          <span>المتبقي<strong class="${balance > 0 ? "text-gold" : ""}">${formatMoney(balance)}</strong></span>
+          <span>الإجمالي<strong>${formatMoney(op.total)}</strong></span>
+          <span>المدفوع<strong class="text-success">${formatMoney(op.paid)}</strong></span>
+          <span>المتبقي<strong class="${op.balance > 0 ? "text-gold" : ""}">${formatMoney(op.balance)}</strong></span>
         </div>
       </div>
     `
@@ -562,19 +688,145 @@ function renderGlobalTransactions() {
   box.querySelectorAll("[data-jump-cust]").forEach((link) => {
     link.addEventListener("click", (e) => {
       e.preventDefault();
+      e.stopPropagation();
+      switchSection("tailoring");
       switchTab("customers");
       openCustomerDetail(Number(link.dataset.jumpCust));
     });
   });
+  box.querySelectorAll("[data-global-op]").forEach((card) => {
+    card.addEventListener("click", (e) => {
+      if (e.target.closest("a")) return;
+      const r = rows[Number(card.dataset.globalOp)];
+      if (r) openOperationDetailModal(r.customer, r.op);
+    });
+  });
+}
+
+function syncProductTypeSelectors() {
+  const prods = getTailoringProducts();
+  const sel = $("global-tx-type");
+  if (sel) {
+    const cur = sel.value;
+    sel.innerHTML =
+      `<option value="">كل الأنواع</option>` +
+      prods.map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join("") +
+      `<option value="أخرى">أخرى</option>`;
+    sel.value = cur;
+  }
+  const dl = $("tx-item-types");
+  if (dl) {
+    dl.innerHTML = prods.map((p) => `<option value="${escapeHtml(p.name)}"></option>`).join("");
+  }
+}
+
+function renderTailoringSettings() {
+  const host = $("tailor-products-list");
+  if (!host) return;
+  const prods = getTailoringProducts();
+  host.innerHTML = prods
+    .map(
+      (p, idx) => `
+      <div class="tailor-prod-row" data-tp-idx="${idx}">
+        <span class="tailor-prod-name">${escapeHtml(p.name)}</span>
+        <input type="number" class="tailor-prod-fee" data-tp-fee="${idx}" min="0" step="0.01" inputmode="decimal" value="${escapeHtml(p.fee)}" placeholder="0" aria-label="أجر الترزي لـ ${escapeHtml(p.name)}" />
+        ${prods.length > 1 ? `<button type="button" class="btn btn-danger-outline btn-sm" data-tp-del="${idx}" aria-label="حذف">${icon("trash")}</button>` : `<span></span>`}
+      </div>
+    `
+    )
+    .join("");
+  host.querySelectorAll("[data-tp-del]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const list = collectTailoringSettingsFromDom();
+      list.splice(Number(btn.dataset.tpDel), 1);
+      if (!list.length) return;
+      state.db.settings = { tailoringProducts: list, updatedAt: nowIso() };
+      renderTailoringSettings();
+    });
+  });
+}
+
+function collectTailoringSettingsFromDom() {
+  const rows = [...document.querySelectorAll("#tailor-products-list .tailor-prod-row")];
+  const out = [];
+  for (const row of rows) {
+    const name = row.querySelector(".tailor-prod-name").textContent.trim();
+    const fee = Math.max(0, Number(row.querySelector(".tailor-prod-fee").value || 0));
+    if (name) out.push({ name, fee: Math.round(fee * 100) / 100 });
+  }
+  return out.length ? out : DEFAULT_TAILORING_PRODUCTS.map((p) => ({ ...p }));
+}
+
+async function saveTailoringSettings() {
+  const ts = nowIso();
+  touchSyncMeta(ts);
+  const list = collectTailoringSettingsFromDom();
+  state.db.settings = { tailoringProducts: list, updatedAt: ts };
+  await persistLocalAndSync();
+  syncProductTypeSelectors();
+  showToast("تم حفظ تفاصيل الترزية.");
+}
+
+function addTailoringProduct() {
+  const nameInp = $("new-tailor-prod-name");
+  const feeInp = $("new-tailor-prod-fee");
+  const name = nameInp.value.trim();
+  if (!name) {
+    showToast("اكتب اسم المنتج الأول.", "error");
+    nameInp.focus();
+    return;
+  }
+  const list = collectTailoringSettingsFromDom();
+  if (list.some((p) => p.name === name)) {
+    showToast("المنتج ده موجود بالفعل.", "error");
+    return;
+  }
+  const fee = Math.max(0, Number(feeInp.value || 0));
+  list.push({ name, fee: Math.round(fee * 100) / 100 });
+  state.db.settings = { tailoringProducts: list, updatedAt: nowIso() };
+  nameInp.value = "";
+  feeInp.value = "";
+  renderTailoringSettings();
+  saveTailoringSettings();
 }
 
 function renderAll() {
+  syncProductTypeSelectors();
   renderCustomersList();
   renderSelectedCustomer();
   renderGlobalTransactions();
+  renderTailoringSettings();
+  if (salesView) salesView.refresh();
+  if (expensesView) expensesView.refresh();
+}
+
+function switchSection(sec) {
+  state.section = sec === "fabrics" || sec === "expenses" ? sec : "tailoring";
+  document.querySelectorAll(".section-switcher .sec-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.section === state.section);
+  });
+  if (state.section === "fabrics") {
+    document.querySelectorAll(".bottom-nav .nav-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-sales"));
+    if (salesView) salesView.refresh();
+    window.scrollTo(0, 0);
+  } else if (state.section === "expenses") {
+    document.querySelectorAll(".bottom-nav .nav-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-expenses"));
+    if (expensesView) expensesView.refresh();
+    window.scrollTo(0, 0);
+  } else {
+    switchTab("customers");
+  }
 }
 
 function switchTab(tabName) {
+  if (tabName !== "backup") {
+    state.section = "tailoring";
+    document.querySelectorAll(".section-switcher .sec-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.section === "tailoring");
+    });
+  }
   document.querySelectorAll(".bottom-nav .nav-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tabName);
   });
@@ -734,6 +986,7 @@ function openCustomerModal(customer = null) {
   AlMostafaForms.mountCustomerForm($("customer-form-host"), {
     customer,
     cloud,
+    tailoringProducts: getTailoringProducts(),
     onCancel: () => closeModal("modal-customer"),
     onSubmit: (data) => saveCustomerForm(customer, data),
     // تعديل عميل من غير ما اسمه يتغير مسموح حتى لو فيه نسخة قديمة مكررة
@@ -744,9 +997,8 @@ function openCustomerModal(customer = null) {
 
 function addOrderTransactions(customer, order, ts) {
   const visitId = cloud.newId();
-  for (const tx of AlMostafaForms.itemsToTransactions(order, visitId)) {
-    customer.transactions.push({ id: nextId(), ...tx, updatedAt: ts });
-  }
+  const tx = AlMostafaForms.orderToTransaction(order, visitId);
+  customer.transactions.push({ id: nextId(), ...tx, updatedAt: ts });
   if (order.dueDate) customer.deliveryDate = order.dueDate;
   customer.updatedAt = ts;
   return visitId;
@@ -801,6 +1053,7 @@ function openOrderModal(customerId) {
   AlMostafaForms.mountOrderForm($("order-form-host"), {
     customer,
     cloud,
+    tailoringProducts: getTailoringProducts(),
     onCancel: () => closeModal("modal-order"),
     onSubmit: async ({ order }) => {
       const ts = nowIso();
@@ -814,6 +1067,144 @@ function openOrderModal(customerId) {
     },
   });
   openModal("modal-order");
+}
+
+function openOperationDetailModal(customer, op) {
+  if (!customer || !op) return;
+  $("op-detail-title").textContent = `${op.title} — ${customer.name}`;
+  const piecesHtml = (op.items || [])
+    .map(
+      (it, i) => `
+      <div class="op-item-row">
+        <div class="op-item-head">
+          <span>${i + 1}. ${escapeHtml(it.itemType || "قطعة")}</span>
+          <strong>${formatMoney(it.price)} ج.م</strong>
+        </div>
+        <div class="op-item-meta">
+          ${it.fabricName ? `<span>القماش: ${escapeHtml(it.fabricName)}</span>` : ""}
+          ${it.meters ? `<span>${escapeHtml(it.meters)} متر</span>` : ""}
+          ${it.tailorFee ? `<span>أجر الترزي: ${formatMoney(it.tailorFee)} ج.م</span>` : ""}
+          ${it.notes ? `<span>ملاحظة: ${escapeHtml(it.notes)}</span>` : ""}
+          ${it.visitId && op.txs.length > 1 ? systemBadge(it) : ""}
+        </div>
+      </div>
+    `
+    )
+    .join("");
+
+  $("op-detail-body").innerHTML = `
+    <div class="detail-meta" style="margin-bottom:10px">
+      <span class="meta-chip">العميل: ${escapeHtml(customer.name)}</span>
+      <span class="meta-chip">التاريخ: ${escapeHtml(op.date)}</span>
+      ${op.dueDate ? `<span class="meta-chip chip-gold">التسليم: ${escapeHtml(op.dueDate)}</span>` : ""}
+      ${systemBadge(op.primaryTx)}
+    </div>
+    <div class="money-hero" style="margin-bottom:12px">
+      <div class="money-main">
+        <span class="money-label">المتبقي</span>
+        <strong class="money-value ${op.balance <= 0 ? "is-clear" : ""}">${formatMoney(op.balance)}</strong>
+      </div>
+      <div class="money-side">
+        <div><span>الإجمالي</span><strong>${formatMoney(op.total)}</strong></div>
+        <div><span>المدفوع</span><strong class="text-success">${formatMoney(op.paid)}</strong></div>
+      </div>
+    </div>
+    <h4 class="section-title">تفاصيل القطع (${op.items.length})</h4>
+    <div class="op-items-list">${piecesHtml}</div>
+    ${op.note ? `<p class="muted-text" style="margin-top:10px">ملاحظات العملية: ${escapeHtml(op.note)}</p>` : ""}
+    <div class="cf-actions" style="margin-top:14px">
+      <button type="button" id="btn-op-detail-paid" class="btn btn-gold">${icon("edit")}<span>تعديل المدفوع</span></button>
+      <button type="button" class="btn btn-ghost" data-close="modal-op-detail">إغلاق</button>
+    </div>
+  `;
+  $("op-detail-body").querySelector("[data-close='modal-op-detail']").addEventListener("click", () => closeModal("modal-op-detail"));
+  $("btn-op-detail-paid").addEventListener("click", () => {
+    closeModal("modal-op-detail");
+    openEditPaidModal(customer.id, op);
+  });
+  openModal("modal-op-detail");
+}
+
+function updateEditPaidPreview() {
+  if (!state.editingPaid) return;
+  const total = Number(state.editingPaid.op.total || 0);
+  const paid = Number($("ep-paid").value || 0);
+  $("ep-remaining").textContent = formatMoney(Math.round((total - paid) * 100) / 100);
+}
+
+function openEditPaidModal(customerId, op) {
+  if (!op) return;
+  state.editingPaid = { customerId, op };
+  $("ep-summary").textContent = `${op.title} — الإجمالي: ${formatMoney(op.total)} ج.م — المدفوع حالياً: ${formatMoney(op.paid)} ج.م`;
+  $("ep-paid").value = String(op.paid);
+  updateEditPaidPreview();
+  openModal("modal-edit-paid");
+  setTimeout(() => {
+    $("ep-paid").focus();
+    $("ep-paid").select();
+  }, 50);
+}
+
+async function saveEditPaidForm(e) {
+  e.preventDefault();
+  if (!state.editingPaid) return;
+  const { customerId, op } = state.editingPaid;
+  const cust = state.db.customers.find((c) => c.id === customerId);
+  if (!cust) return;
+  const newPaid = Math.round(Number($("ep-paid").value || 0) * 100) / 100;
+  if (!Number.isFinite(newPaid) || newPaid < 0) {
+    showToast("اكتب مبلغ مدفوع صحيح.", "error");
+    return;
+  }
+  const ts = nowIso();
+  touchSyncMeta(ts);
+  const ids = new Set(op.txs.map((t) => t.id));
+  const targets = cust.transactions.filter((t) => ids.has(t.id));
+  if (targets.length === 1) {
+    targets[0].paid = newPaid;
+    targets[0].updatedAt = ts;
+  } else if (targets.length > 1) {
+    // توزيع المدفوع على القطع القديمة اللي بنفس رقم الزيارة عشان مفيش قطعة تطلع بالسالب
+    let left = newPaid;
+    targets.forEach((t, i) => {
+      const share = i === targets.length - 1 ? left : Math.min(left, Number(t.total || 0));
+      t.paid = Math.round(share * 100) / 100;
+      left = Math.round((left - t.paid) * 100) / 100;
+      t.updatedAt = ts;
+    });
+  }
+  cust.updatedAt = ts;
+  await persistLocalAndSync();
+  const byVisitPaid = new Map();
+  for (const t of targets) {
+    if (!t.visitId) continue;
+    byVisitPaid.set(t.visitId, Math.round(((byVisitPaid.get(t.visitId) || 0) + Number(t.paid || 0)) * 100) / 100);
+  }
+  for (const [vId, vPaid] of byVisitPaid.entries()) {
+    cloud.queueSetPaid(vId, vPaid, todayIso());
+  }
+  state.editingPaid = null;
+  closeModal("modal-edit-paid");
+  renderAll();
+  showToast("تم تعديل المبلغ المدفوع.");
+}
+
+async function deleteOperation(op) {
+  if (!op || !op.txs || !op.txs.length) return;
+  const ok = await confirmDialog("حذف العملية", `متأكد إنك عايز تمسح «${op.title}»؟`);
+  if (!ok) return;
+  const ts = nowIso();
+  touchSyncMeta(ts);
+  const ids = new Set(op.txs.map((t) => t.id));
+  for (const id of ids) state.db.syncMeta.deletedTransactions[String(id)] = ts;
+  for (const c of state.db.customers) {
+    const before = (c.transactions || []).length;
+    c.transactions = (c.transactions || []).filter((t) => !ids.has(t.id));
+    if (c.transactions.length < before) c.updatedAt = ts;
+  }
+  await persistLocalAndSync();
+  renderAll();
+  showToast("تم حذف العملية.");
 }
 
 async function deletePickedCustomers() {
@@ -908,7 +1299,7 @@ async function saveTxForm(e) {
   touchSyncMeta(ts);
   const before = txId ? cust.transactions.find((t) => t.id === Number(txId)) : null;
   const txData = {
-    ...(before ? { visitId: before.visitId, fabricId: before.fabricId, fabricSource: before.fabricSource } : {}),
+    ...(before ? { visitId: before.visitId, fabricId: before.fabricId, fabricSource: before.fabricSource, dueDate: before.dueDate, items: before.items } : {}),
     tailorFee: Number($("tx-fee").value || 0),
     date: $("tx-date").value,
     item: $("tx-item").value.trim() || "بدلة",
@@ -932,8 +1323,8 @@ async function saveTxForm(e) {
   cust.updatedAt = ts;
 
   await persistLocalAndSync();
-  if (before && before.visitId && txData.paid > Number(before.paid || 0)) {
-    cloud.queuePayment(before.visitId, Math.round((txData.paid - Number(before.paid || 0)) * 100) / 100, txData.date);
+  if (before && before.visitId && txData.paid !== Number(before.paid || 0)) {
+    cloud.queueSetPaid(before.visitId, txData.paid, txData.date);
   }
   closeModal("modal-tx");
   renderAll();
@@ -1298,6 +1689,9 @@ async function handleGdriveRestoreList() {
 }
 
 function bindEvents() {
+  document.querySelectorAll(".section-switcher .sec-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchSection(btn.dataset.section));
+  });
   document.querySelectorAll(".bottom-nav .nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       switchTab(btn.dataset.tab);
@@ -1308,6 +1702,16 @@ function bindEvents() {
     btn.addEventListener("click", () => closeModal(btn.dataset.close));
   });
   $("error-banner-close").addEventListener("click", hideErrorBanner);
+
+  $("form-edit-paid").addEventListener("submit", saveEditPaidForm);
+  $("ep-paid").addEventListener("input", updateEditPaidPreview);
+  $("btn-ep-full").addEventListener("click", () => {
+    if (!state.editingPaid) return;
+    $("ep-paid").value = String(state.editingPaid.op.total);
+    updateEditPaidPreview();
+  });
+  $("btn-add-tailor-prod").addEventListener("click", addTailoringProduct);
+  $("btn-save-tailor-products").addEventListener("click", saveTailoringSettings);
 
   $("customer-search").addEventListener("input", renderCustomersList);
   bindCustomerListGestures();
@@ -1392,6 +1796,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
   bindEvents();
+  if (window.AlMostafaSales && $("sales-section-host")) {
+    salesView = window.AlMostafaSales.mount($("sales-section-host"), { cloud, showToast, confirmDialog });
+  }
+  if (window.AlMostafaExpenses && $("expenses-section-host")) {
+    expensesView = window.AlMostafaExpenses.mount($("expenses-section-host"), { cloud, showToast, confirmDialog });
+  }
   try {
     state.db = await DB.loadDatabase();
     if (Drive.initTokenState) await Drive.initTokenState();

@@ -81,7 +81,15 @@
   }
 
   function num(v) {
-    const n = Number(String(v == null ? "" : v).replace(/,/g, "."));
+    if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+    let s = String(v == null ? "" : v)
+      .trim()
+      .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+      .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+      .replace(/٬/g, "");
+    if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, "");
+    else s = s.replace(/,/g, ".");
+    const n = Number(s);
     return Number.isFinite(n) ? n : 0;
   }
 
@@ -100,6 +108,13 @@
         orders: {}, // msgId (طلب) -> {id, orderNo, status, paid, remaining}
         fabrics: [],
         fabricsAt: null,
+        sales: [],
+        salesAt: null,
+        pendingSales: {}, // msgId -> optimistic sale object while waiting for shop PC
+        expenseCategories: [],
+        expenses: [],
+        expensesAt: null,
+        pendingExpenses: {}, // msgId -> optimistic expense object while waiting for shop PC
         mark: EMPTY_MARK,
         delMark: EMPTY_MARK,
         initialPushDone: false,
@@ -215,9 +230,200 @@
       return queue("customer.delete", { appId: c.id, sysId: c.sysId || null });
     }
 
-    function queuePayment(visitId, amount, date) {
+    function queuePayment(visitId, amount, date, kind) {
       if (!visitId || !(num(amount) > 0)) return null;
-      return queue("order.payment", { orderMsgId: visitId, amount: num(amount), date: date || todayIso() });
+      return queue("order.payment", { orderMsgId: visitId, amount: num(amount), date: date || todayIso(), kind: kind === "REFUND" ? "REFUND" : "PAYMENT" });
+    }
+
+    function queueSetPaid(visitId, paid, date, note) {
+      if (!visitId) return null;
+      const val = Math.max(0, num(paid));
+      // لو فيه تعديل مدفوع قديم لنفس الطلب لسه ما اتبعتش، نبدله بالجديد
+      st.outbox = st.outbox.filter((x) => !(x.kind === "order.setPaid" && x.payload.orderMsgId === visitId));
+      return queue("order.setPaid", { orderMsgId: visitId, paid: val, date: date || todayIso(), note: note || "" });
+    }
+
+    /**
+     * sale = { date, customerName, customerPhone, notes, lines: [{fabricId, fabricName, sku, typeName, meters, unitPrice, unitCost, revenue, cost, profit}] }
+     */
+    function queueSale(sale) {
+      const msgId = uuid();
+      const lines = (sale.lines || []).map((l) => ({
+        fabricId: Number(l.fabricId),
+        meters: num(l.meters),
+        unitPrice: num(l.unitPrice),
+      }));
+      const payload = {
+        date: sale.date || todayIso(),
+        customerName: String(sale.customerName || "").trim() || null,
+        customerPhone: toSystemPhone(sale.customerPhone || "") || null,
+        notes: String(sale.notes || "").trim() || null,
+        lines,
+      };
+      // نسخة محلية مؤقتة عشان تظهر فوراً في سجل المبيعات لحد ما كمبيوتر المحل يسجلها
+      st.pendingSales = st.pendingSales || {};
+      const totalQty = Math.round((sale.lines || []).reduce((a, l) => a + num(l.meters) * 100, 0));
+      const revenue = Math.round((sale.lines || []).reduce((a, l) => a + num(l.revenue) * 100, 0));
+      const cost = Math.round((sale.lines || []).reduce((a, l) => a + num(l.cost) * 100, 0));
+      st.pendingSales[msgId] = {
+        id: null,
+        app_msg_id: msgId,
+        invoice_no: "مستني السيستم",
+        business_date: payload.date,
+        created_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+        customer_name: payload.customerName,
+        customer_phone: payload.customerPhone,
+        total_qty: totalQty,
+        revenue,
+        cost,
+        profit: revenue - cost,
+        reversal_of_id: null,
+        reversal_of_no: null,
+        reversed_by_id: null,
+        reversed_by_no: null,
+        reversal_reason: null,
+        notes: payload.notes,
+        fabric_names: (sale.lines || []).map((l) => l.fabricName).filter(Boolean).join("، "),
+        lines: (sale.lines || []).map((l, idx) => ({
+          id: idx + 1,
+          fabric_id: Number(l.fabricId),
+          fabric_name: l.fabricName || "",
+          sku: l.sku || "",
+          type_name: l.typeName || "",
+          qty: Math.round(num(l.meters) * 100),
+          unit_price: Math.round(num(l.unitPrice) * 100),
+          unit_cost: Math.round(num(l.unitCost) * 100),
+          revenue: Math.round(num(l.revenue) * 100),
+          cost: Math.round(num(l.cost) * 100),
+          profit: Math.round(num(l.profit) * 100),
+        })),
+        _pending: true,
+      };
+      // تحديث محلي سريع للأمتار المتاحة لحد المزامنة الجاية
+      for (const l of lines) {
+        const f = (st.fabrics || []).find((x) => x.id === l.fabricId);
+        if (f) f.available = Math.max(0, Math.round((f.available - l.meters) * 100) / 100);
+      }
+      queue("sale.create", payload, msgId);
+      changed();
+      return msgId;
+    }
+
+    function queueSaleReverse(saleId, saleMsgId, date, reason) {
+      const msgId = queue("sale.reverse", {
+        saleId: saleId || null,
+        saleMsgId: saleMsgId || null,
+        date: date || todayIso(),
+        reason: String(reason || "").trim() || "إلغاء من تطبيق الموبايل",
+      });
+      changed();
+      return msgId;
+    }
+
+    function saleInfo(msgId) {
+      if (!msgId) return null;
+      if (st.outbox.some((m) => m.msgId === msgId)) return { state: "outbox", label: "مستني النت عشان يتبعت للسيستم", tone: "wait" };
+      const r = st.results[msgId];
+      if (r && r.state === "REJECTED") return { state: "rejected", label: `السيستم رفض الفاتورة: ${r.error || ""}`, tone: "bad" };
+      if (r && r.state === "DONE" && r.result) return { state: "done", label: `في السيستم: ${r.result.invoiceNo}`, tone: "good", invoiceNo: r.result.invoiceNo };
+      if (st.watch[msgId]) return { state: "sent", label: "وصل السحابة، مستني كمبيوتر المحل يسجله", tone: "wait" };
+      return null;
+    }
+
+    function sales() {
+      const remote = st.sales || [];
+      const syncedMsgIds = new Set(remote.map((s) => s.app_msg_id && String(s.app_msg_id).toLowerCase()).filter(Boolean));
+      const pending = Object.values(st.pendingSales || {}).filter((p) => {
+        const id = String(p.app_msg_id || "").toLowerCase();
+        if (syncedMsgIds.has(id)) return false;
+        const r = st.results[id];
+        if (r && r.state === "REJECTED") return false;
+        return true;
+      });
+      return [...pending, ...remote];
+    }
+
+    function queueExpense(exp) {
+      const msgId = uuid();
+      const amount = num(exp.amount);
+      const payload = {
+        categoryId: exp.categoryId ? Number(exp.categoryId) : null,
+        categoryName: String(exp.categoryName || "").trim() || null,
+        name: String(exp.name || "").trim() || String(exp.categoryName || "").trim() || "مصروف",
+        amount,
+        date: exp.date || todayIso(),
+        notes: String(exp.notes || "").trim() || null,
+      };
+      st.pendingExpenses = st.pendingExpenses || {};
+      st.pendingExpenses[msgId] = {
+        id: null,
+        app_msg_id: msgId,
+        expense_no: "مستني السيستم",
+        category_id: payload.categoryId,
+        category_name: payload.categoryName || "مصروف",
+        name: payload.name,
+        amount: Math.round(amount * 100),
+        business_date: payload.date,
+        created_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+        reversal_of_id: null,
+        reversed_by_id: null,
+        reversal_reason: null,
+        notes: payload.notes,
+        _pending: true,
+      };
+      queue("expense.create", payload, msgId);
+      changed();
+      return msgId;
+    }
+
+    function queueExpenseReverse(expenseId, expenseMsgId, date, reason) {
+      const msgId = queue("expense.reverse", {
+        expenseId: expenseId || null,
+        expenseMsgId: expenseMsgId || null,
+        date: date || todayIso(),
+        reason: String(reason || "").trim() || "إلغاء من تطبيق الموبايل",
+      });
+      changed();
+      return msgId;
+    }
+
+    function queueExpenseCategory(name) {
+      const clean = String(name || "").trim();
+      if (!clean) return null;
+      st.expenseCategories = st.expenseCategories || [];
+      if (!st.expenseCategories.some((c) => c.name === clean)) {
+        st.expenseCategories.push({ id: null, name: clean, is_system: 0 });
+      }
+      const msgId = queue("expense.category.save", { name: clean });
+      changed();
+      return msgId;
+    }
+
+    function expenseInfo(msgId) {
+      if (!msgId) return null;
+      if (st.outbox.some((m) => m.msgId === msgId)) return { state: "outbox", label: "مستني النت عشان يتبعت للسيستم", tone: "wait" };
+      const r = st.results[msgId];
+      if (r && r.state === "REJECTED") return { state: "rejected", label: `السيستم رفض المصروف: ${r.error || ""}`, tone: "bad" };
+      if (r && r.state === "DONE" && r.result) return { state: "done", label: `في السيستم: ${r.result.expenseNo}`, tone: "good", expenseNo: r.result.expenseNo };
+      if (st.watch[msgId]) return { state: "sent", label: "وصل السحابة، مستني كمبيوتر المحل يسجله", tone: "wait" };
+      return null;
+    }
+
+    function expenseCategories() {
+      return st.expenseCategories || [];
+    }
+
+    function expenses() {
+      const remote = st.expenses || [];
+      const syncedIds = new Set(remote.map((e) => e.app_msg_id && String(e.app_msg_id).toLowerCase()).filter(Boolean));
+      const pending = Object.values(st.pendingExpenses || {}).filter((p) => {
+        const id = String(p.app_msg_id || "").toLowerCase();
+        if (syncedIds.has(id)) return false;
+        const r = st.results[id];
+        if (r && r.state === "REJECTED") return false;
+        return true;
+      });
+      return [...pending, ...remote];
     }
 
     // ------------------------------------------------------------ what the screens show
@@ -229,7 +435,7 @@
       const o = st.orders[visitId];
       if (o) {
         const labels = { PENDING: "قيد الانتظار", IN_PROGRESS: "جاري التنفيذ", COMPLETED: "مكتمل", DELIVERED: "تم التسليم", CANCELLED: "ملغي" };
-        return { state: "done", label: `في السيستم ${o.orderNo} — ${labels[o.status] || o.status}`, tone: o.status === "CANCELLED" ? "bad" : "good", orderNo: o.orderNo, status: o.status, remaining: o.remaining / 100 };
+        return { state: "done", label: `في السيستم ${o.orderNo} — ${labels[o.status] || o.status}`, tone: o.status === "CANCELLED" ? "bad" : "good", orderNo: o.orderNo, status: o.status, paid: o.paid / 100, remaining: o.remaining / 100 };
       }
       if (r && r.state === "DONE" && r.result) return { state: "done", label: `في السيستم ${r.result.orderNo}`, tone: "good", orderNo: r.result.orderNo };
       if (st.watch[visitId]) return { state: "sent", label: "وصل السحابة، مستني كمبيوتر المحل يسجله", tone: "wait" };
@@ -247,11 +453,13 @@
     function status() {
       return {
         configured,
+        schema: st.schema,
         pending: st.outbox.length,
         waiting: Object.keys(st.watch).length,
         lastSyncAt: st.lastSyncAt,
         lastError: st.lastError,
         fabricsAt: st.fabricsAt,
+        salesAt: st.salesAt,
         busy: !!busy,
         rejected: Object.entries(st.results)
           .filter(([, r]) => r.state === "REJECTED" && !r.seen)
@@ -298,13 +506,20 @@
           .map(([id]) => id)
       );
       const watchIds = Object.keys(st.watch).concat(sending.map((m) => m.msgId));
+      const useV2 = st.schema != null && st.schema >= 12;
+      const useV3 = st.schema != null && st.schema >= 13;
       const reqs = [{ name: "ping" }];
       for (const m of sending) {
         reqs.push({ name: "send", params: { msgId: m.msgId, device: adapter.device || "", kind: m.kind, payload: JSON.stringify(m.payload) } });
       }
       reqs.push({ name: "results", params: { ids: JSON.stringify([...new Set(watchIds)]) } });
       reqs.push({ name: "orders", params: { ids: JSON.stringify([...new Set(orderIds)].slice(-1000)) } });
-      reqs.push({ name: "fabrics" });
+      reqs.push({ name: useV2 ? "fabrics_v2" : "fabrics" });
+      if (useV2) reqs.push({ name: "sales" });
+      if (useV3) {
+        reqs.push({ name: "expense_categories" });
+        reqs.push({ name: "expenses" });
+      }
       reqs.push({ name: "customers", params: { mark: st.mark || EMPTY_MARK } });
       reqs.push({ name: "deleted", params: { mark: st.delMark || EMPTY_MARK } });
 
@@ -318,6 +533,7 @@
       }
       let i = 0;
       const ping = (res[i++] || [])[0] || {};
+      const prevSchema = st.schema;
       st.schema = ping.schema_version || null;
       if (!st.schema || st.schema < SCHEMA_NEEDED) {
         st.lastError = "السيستم على كمبيوتر المحل محتاج يتحدث الأول (نسخة الربط مع تطبيق العملاء).";
@@ -348,7 +564,7 @@
         if (r.state === "DONE" && r.kind !== "customer.delete" && result && result.customerId && w && w.appId) {
           links.push({ appId: w.appId, customerId: result.customerId, uid: result.uid || null });
         }
-        if (r.state === "DONE" && (r.kind === "customer.save" || r.kind === "customer.delete")) delete st.results[id]; // مش محتاجينها تاني
+        if (r.state === "DONE" && (r.kind === "customer.save" || r.kind === "customer.delete" || r.kind === "order.setPaid" || r.kind === "sale.reverse")) delete st.results[id]; // مش محتاجينها تاني
       }
       // 3) حالة الطلبات في السيستم
       for (const o of res[i++] || []) {
@@ -356,8 +572,89 @@
       }
       // 4) الأقمشة
       const fab = res[i++] || [];
-      st.fabrics = fab.map((f) => ({ id: f.id, sku: f.sku, name: f.name, type: f.type_name || "", price: f.sell_price == null ? null : f.sell_price / 100, available: (f.available_cm || 0) / 100 }));
+      st.fabrics = fab.map((f) => ({
+        id: f.id,
+        sku: f.sku,
+        name: f.name,
+        type: f.type_name || "",
+        price: f.sell_price == null ? null : f.sell_price / 100,
+        available: (f.available_cm || 0) / 100,
+        stockQty: f.stock_cm != null ? Number(f.stock_cm) : Math.round((f.available_cm || 0)),
+        stockValue: f.stock_value != null ? Number(f.stock_value) : 0,
+        avgCost: f.avg_cost != null ? Number(f.avg_cost) : 0,
+      }));
       st.fabricsAt = new Date().toISOString();
+      // 4b) مبيعات القماش من السيستم (نسخة 12+)
+      if (useV2) {
+        const rawSales = res[i++] || [];
+        st.sales = rawSales.map((s) => {
+          let lines = [];
+          try {
+            lines = s.lines_json ? JSON.parse(s.lines_json) : [];
+          } catch (_) {
+            lines = [];
+          }
+          return {
+            id: s.id,
+            invoice_no: s.invoice_no,
+            customer_id: s.customer_id,
+            customer_name: s.customer_name,
+            customer_phone: s.customer_phone,
+            business_date: s.business_date,
+            created_at: s.created_at,
+            total_qty: Number(s.total_qty || 0),
+            revenue: Number(s.revenue || 0),
+            cost: Number(s.cost || 0),
+            profit: Number(s.profit || 0),
+            reversal_of_id: s.reversal_of_id,
+            reversal_of_no: s.reversal_of_no,
+            reversed_by_id: s.reversed_by_id,
+            reversed_by_no: s.reversed_by_no,
+            reversal_reason: s.reversal_reason,
+            notes: s.notes,
+            app_msg_id: s.app_msg_id ? String(s.app_msg_id).toLowerCase() : null,
+            source: s.source || "SALE",
+            fabric_names: s.fabric_names || "",
+            lines,
+          };
+        });
+        st.salesAt = new Date().toISOString();
+        // الفواتير المؤقتة اللي اتسجلت فعلاً في السيستم نشيلها من pendingSales
+        if (st.pendingSales) {
+          const syncedIds = new Set(st.sales.map((s) => s.app_msg_id).filter(Boolean));
+          for (const k of Object.keys(st.pendingSales)) {
+            if (syncedIds.has(k.toLowerCase())) delete st.pendingSales[k];
+          }
+        }
+      }
+      // 4c) المصروفات وبنودها من السيستم (نسخة 13+)
+      if (useV3) {
+        const rawCats = res[i++] || [];
+        st.expenseCategories = rawCats.map((c) => ({ id: c.id, name: c.name, is_system: c.is_system }));
+        const rawExp = res[i++] || [];
+        st.expenses = rawExp.map((e) => ({
+          id: e.id,
+          expense_no: e.expense_no,
+          category_id: e.category_id,
+          category_name: e.category_name,
+          name: e.name,
+          amount: Number(e.amount || 0),
+          business_date: e.business_date,
+          created_at: e.created_at,
+          reversal_of_id: e.reversal_of_id,
+          reversed_by_id: e.reversed_by_id,
+          reversal_reason: e.reversal_reason,
+          notes: e.notes,
+          app_msg_id: e.app_msg_id ? String(e.app_msg_id).toLowerCase() : null,
+        }));
+        st.expensesAt = new Date().toISOString();
+        if (st.pendingExpenses) {
+          const syncedIds = new Set(st.expenses.map((e) => e.app_msg_id).filter(Boolean));
+          for (const k of Object.keys(st.pendingExpenses)) {
+            if (syncedIds.has(k.toLowerCase())) delete st.pendingExpenses[k];
+          }
+        }
+      }
       // 5) العملاء من السيستم
       const rows = res[i++] || [];
       await mergeCustomers(rows, links);
@@ -379,7 +676,7 @@
       st.lastSyncAt = new Date().toISOString();
       st.lastError = null;
       await persist();
-      if (more || st.outbox.length) kick();
+      if (more || st.outbox.length || (!useV2 && st.schema >= 12 && prevSchema !== st.schema) || (!useV3 && st.schema >= 13 && prevSchema !== st.schema)) kick();
       return { sent: sending.length, customers: rows.length };
     }
 
@@ -450,8 +747,15 @@
         c.sysId = r.id;
         c.sysUid = uid;
         if (!pendingFor(c.id) && !linkedByPhone) {
-          // التعديل اللي في السيستم هو الأحدث (تعديلات التطبيق اللي لسه ما اتبعتتش بتكسب)
-          if (!r.measurements) fields.measurements = c.measurements || parseMeasurements(null);
+          // التعديل اللي في السيستم هو الأحدث، لكن عمرنا ما نمسح مقاس أو ملاحظة موجودة على الموبايل بقيمة فاضية
+          const mergedMeas = { ...parseMeasurements(null), ...(c.measurements || {}) };
+          for (const k of MEASUREMENT_KEYS) {
+            if (fields.measurements[k]) mergedMeas[k] = fields.measurements[k];
+          }
+          fields.measurements = mergedMeas;
+          for (const fk of ["notes", "jacketNotes", "trouserNotes", "jacketTailor", "trouserTailor", "shirtTailor"]) {
+            if (!fields[fk] && c[fk]) fields[fk] = c[fk];
+          }
           Object.assign(c, fields);
         }
         changedList.set(c.id, c);
@@ -514,9 +818,20 @@
       queueDelete,
       queueOrder,
       queuePayment,
+      queueSetPaid,
+      queueSale,
+      queueSaleReverse,
+      queueExpense,
+      queueExpenseReverse,
+      queueExpenseCategory,
       orderInfo,
+      saleInfo,
+      expenseInfo,
       fabrics,
       fabric,
+      sales,
+      expenseCategories,
+      expenses,
       status,
       markRejectionsSeen,
       setConfigured,
