@@ -33,6 +33,7 @@ const state = {
 };
 
 let salesView = null;
+let expensesView = null;
 
 const DEFAULT_TAILORING_PRODUCTS = [
   { name: "بدلة", fee: 0 },
@@ -796,10 +797,11 @@ function renderAll() {
   renderGlobalTransactions();
   renderTailoringSettings();
   if (salesView) salesView.refresh();
+  if (expensesView) expensesView.refresh();
 }
 
 function switchSection(sec) {
-  state.section = sec === "fabrics" ? "fabrics" : "tailoring";
+  state.section = sec === "fabrics" || sec === "expenses" ? sec : "tailoring";
   document.querySelectorAll(".section-switcher .sec-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.section === state.section);
   });
@@ -807,6 +809,11 @@ function switchSection(sec) {
     document.querySelectorAll(".bottom-nav .nav-btn").forEach((b) => b.classList.remove("active"));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-sales"));
     if (salesView) salesView.refresh();
+    window.scrollTo(0, 0);
+  } else if (state.section === "expenses") {
+    document.querySelectorAll(".bottom-nav .nav-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-expenses"));
+    if (expensesView) expensesView.refresh();
     window.scrollTo(0, 0);
   } else {
     switchTab("customers");
@@ -1791,6 +1798,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   bindEvents();
   if (window.AlMostafaSales && $("sales-section-host")) {
     salesView = window.AlMostafaSales.mount($("sales-section-host"), { cloud, showToast, confirmDialog });
+  }
+  if (window.AlMostafaExpenses && $("expenses-section-host")) {
+    expensesView = window.AlMostafaExpenses.mount($("expenses-section-host"), { cloud, showToast, confirmDialog });
   }
   try {
     state.db = await DB.loadDatabase();

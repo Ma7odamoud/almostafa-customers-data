@@ -1086,7 +1086,7 @@ body { font-size: 1rem; background: var(--bg); line-height: 1.5; -webkit-font-sm
 /* ------------------------------------------------------------------ Section Switcher (التفصيل والعملاء / بيع القماش) */
 .section-switcher {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
   padding: 10px 14px;
   background: #0e1a2b;

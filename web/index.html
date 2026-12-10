@@ -46,6 +46,7 @@
     <div class="section-switcher" role="tablist" aria-label="أقسام البرنامج">
       <button type="button" class="sec-btn active" data-section="tailoring">التفصيل والعملاء</button>
       <button type="button" class="sec-btn" data-section="fabrics">بيع القماش</button>
+      <button type="button" class="sec-btn" data-section="expenses">المصروفات</button>
     </div>
 
     <div id="error-banner" class="error-banner hidden" role="alert">
@@ -349,6 +350,14 @@
           <div id="sales-section-host"></div>
         </div>
       </section>
+
+      <!-- قسم المصروفات -->
+      <section id="tab-expenses" class="tab-panel">
+        <div class="card">
+          <h2 style="margin-top:0">المصروفات</h2>
+          <div id="expenses-section-host"></div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -554,6 +563,7 @@
   <script src="/cloudsync.js"></script>
   <script src="/custform.js"></script>
   <script src="/sales.js"></script>
+  <script src="/expenses.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

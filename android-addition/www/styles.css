@@ -531,9 +531,9 @@ body.selecting .hint-line { visibility: hidden; }
 /* ------------------------------------------------------------------ Section Switcher (التفصيل والعملاء / بيع القماش) */
 .section-switcher {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  padding: 10px 14px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 10px 12px;
   background: #0e1a2b;
   border-bottom: 2px solid #c9a227;
 }
@@ -542,9 +542,9 @@ body.selecting .hint-line { visibility: hidden; }
   background: rgba(255, 255, 255, 0.06);
   color: #e2e8f0;
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 9px 6px;
   font-family: inherit;
-  font-size: 15px;
+  font-size: 13.5px;
   font-weight: 700;
   cursor: pointer;
   transition: background 0.15s, color 0.15s, border-color 0.15s;

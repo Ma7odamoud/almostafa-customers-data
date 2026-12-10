@@ -111,6 +111,10 @@
         sales: [],
         salesAt: null,
         pendingSales: {}, // msgId -> optimistic sale object while waiting for shop PC
+        expenseCategories: [],
+        expenses: [],
+        expensesAt: null,
+        pendingExpenses: {}, // msgId -> optimistic expense object while waiting for shop PC
         mark: EMPTY_MARK,
         delMark: EMPTY_MARK,
         initialPushDone: false,
@@ -339,6 +343,89 @@
       return [...pending, ...remote];
     }
 
+    function queueExpense(exp) {
+      const msgId = uuid();
+      const amount = num(exp.amount);
+      const payload = {
+        categoryId: exp.categoryId ? Number(exp.categoryId) : null,
+        categoryName: String(exp.categoryName || "").trim() || null,
+        name: String(exp.name || "").trim() || String(exp.categoryName || "").trim() || "مصروف",
+        amount,
+        date: exp.date || todayIso(),
+        notes: String(exp.notes || "").trim() || null,
+      };
+      st.pendingExpenses = st.pendingExpenses || {};
+      st.pendingExpenses[msgId] = {
+        id: null,
+        app_msg_id: msgId,
+        expense_no: "مستني السيستم",
+        category_id: payload.categoryId,
+        category_name: payload.categoryName || "مصروف",
+        name: payload.name,
+        amount: Math.round(amount * 100),
+        business_date: payload.date,
+        created_at: new Date().toISOString().replace("T", " ").slice(0, 19),
+        reversal_of_id: null,
+        reversed_by_id: null,
+        reversal_reason: null,
+        notes: payload.notes,
+        _pending: true,
+      };
+      queue("expense.create", payload, msgId);
+      changed();
+      return msgId;
+    }
+
+    function queueExpenseReverse(expenseId, expenseMsgId, date, reason) {
+      const msgId = queue("expense.reverse", {
+        expenseId: expenseId || null,
+        expenseMsgId: expenseMsgId || null,
+        date: date || todayIso(),
+        reason: String(reason || "").trim() || "إلغاء من تطبيق الموبايل",
+      });
+      changed();
+      return msgId;
+    }
+
+    function queueExpenseCategory(name) {
+      const clean = String(name || "").trim();
+      if (!clean) return null;
+      st.expenseCategories = st.expenseCategories || [];
+      if (!st.expenseCategories.some((c) => c.name === clean)) {
+        st.expenseCategories.push({ id: null, name: clean, is_system: 0 });
+      }
+      const msgId = queue("expense.category.save", { name: clean });
+      changed();
+      return msgId;
+    }
+
+    function expenseInfo(msgId) {
+      if (!msgId) return null;
+      if (st.outbox.some((m) => m.msgId === msgId)) return { state: "outbox", label: "مستني النت عشان يتبعت للسيستم", tone: "wait" };
+      const r = st.results[msgId];
+      if (r && r.state === "REJECTED") return { state: "rejected", label: `السيستم رفض المصروف: ${r.error || ""}`, tone: "bad" };
+      if (r && r.state === "DONE" && r.result) return { state: "done", label: `في السيستم: ${r.result.expenseNo}`, tone: "good", expenseNo: r.result.expenseNo };
+      if (st.watch[msgId]) return { state: "sent", label: "وصل السحابة، مستني كمبيوتر المحل يسجله", tone: "wait" };
+      return null;
+    }
+
+    function expenseCategories() {
+      return st.expenseCategories || [];
+    }
+
+    function expenses() {
+      const remote = st.expenses || [];
+      const syncedIds = new Set(remote.map((e) => e.app_msg_id && String(e.app_msg_id).toLowerCase()).filter(Boolean));
+      const pending = Object.values(st.pendingExpenses || {}).filter((p) => {
+        const id = String(p.app_msg_id || "").toLowerCase();
+        if (syncedIds.has(id)) return false;
+        const r = st.results[id];
+        if (r && r.state === "REJECTED") return false;
+        return true;
+      });
+      return [...pending, ...remote];
+    }
+
     // ------------------------------------------------------------ what the screens show
     function orderInfo(visitId) {
       if (!visitId) return null;
@@ -420,6 +507,7 @@
       );
       const watchIds = Object.keys(st.watch).concat(sending.map((m) => m.msgId));
       const useV2 = st.schema != null && st.schema >= 12;
+      const useV3 = st.schema != null && st.schema >= 13;
       const reqs = [{ name: "ping" }];
       for (const m of sending) {
         reqs.push({ name: "send", params: { msgId: m.msgId, device: adapter.device || "", kind: m.kind, payload: JSON.stringify(m.payload) } });
@@ -428,6 +516,10 @@
       reqs.push({ name: "orders", params: { ids: JSON.stringify([...new Set(orderIds)].slice(-1000)) } });
       reqs.push({ name: useV2 ? "fabrics_v2" : "fabrics" });
       if (useV2) reqs.push({ name: "sales" });
+      if (useV3) {
+        reqs.push({ name: "expense_categories" });
+        reqs.push({ name: "expenses" });
+      }
       reqs.push({ name: "customers", params: { mark: st.mark || EMPTY_MARK } });
       reqs.push({ name: "deleted", params: { mark: st.delMark || EMPTY_MARK } });
 
@@ -535,6 +627,34 @@
           }
         }
       }
+      // 4c) المصروفات وبنودها من السيستم (نسخة 13+)
+      if (useV3) {
+        const rawCats = res[i++] || [];
+        st.expenseCategories = rawCats.map((c) => ({ id: c.id, name: c.name, is_system: c.is_system }));
+        const rawExp = res[i++] || [];
+        st.expenses = rawExp.map((e) => ({
+          id: e.id,
+          expense_no: e.expense_no,
+          category_id: e.category_id,
+          category_name: e.category_name,
+          name: e.name,
+          amount: Number(e.amount || 0),
+          business_date: e.business_date,
+          created_at: e.created_at,
+          reversal_of_id: e.reversal_of_id,
+          reversed_by_id: e.reversed_by_id,
+          reversal_reason: e.reversal_reason,
+          notes: e.notes,
+          app_msg_id: e.app_msg_id ? String(e.app_msg_id).toLowerCase() : null,
+        }));
+        st.expensesAt = new Date().toISOString();
+        if (st.pendingExpenses) {
+          const syncedIds = new Set(st.expenses.map((e) => e.app_msg_id).filter(Boolean));
+          for (const k of Object.keys(st.pendingExpenses)) {
+            if (syncedIds.has(k.toLowerCase())) delete st.pendingExpenses[k];
+          }
+        }
+      }
       // 5) العملاء من السيستم
       const rows = res[i++] || [];
       await mergeCustomers(rows, links);
@@ -556,7 +676,7 @@
       st.lastSyncAt = new Date().toISOString();
       st.lastError = null;
       await persist();
-      if (more || st.outbox.length || (!useV2 && st.schema >= 12 && prevSchema !== st.schema)) kick();
+      if (more || st.outbox.length || (!useV2 && st.schema >= 12 && prevSchema !== st.schema) || (!useV3 && st.schema >= 13 && prevSchema !== st.schema)) kick();
       return { sent: sending.length, customers: rows.length };
     }
 
@@ -701,11 +821,17 @@
       queueSetPaid,
       queueSale,
       queueSaleReverse,
+      queueExpense,
+      queueExpenseReverse,
+      queueExpenseCategory,
       orderInfo,
       saleInfo,
+      expenseInfo,
       fabrics,
       fabric,
       sales,
+      expenseCategories,
+      expenses,
       status,
       markRejectionsSeen,
       setConfigured,
