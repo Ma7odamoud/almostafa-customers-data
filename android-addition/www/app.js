@@ -35,7 +35,7 @@ const state = {
 let salesView = null;
 let expensesView = null;
 
-const DEFAULT_TAILORING_PRODUCTS = [
+const FALLBACK_TAILORING_PRODUCTS = [
   { name: "بدلة", fee: 0 },
   { name: "جلابية", fee: 0 },
   { name: "بنطلون", fee: 0 },
@@ -46,7 +46,7 @@ const DEFAULT_TAILORING_PRODUCTS = [
 
 function getTailoringProducts() {
   const list = state.db && state.db.settings && state.db.settings.tailoringProducts;
-  return Array.isArray(list) && list.length ? list : DEFAULT_TAILORING_PRODUCTS;
+  return Array.isArray(list) && list.length ? list : FALLBACK_TAILORING_PRODUCTS;
 }
 
 /** تجميع معاملات العميل بحيث أي طلب فيه أكتر من قطعة (أو معاملات قديمة في نفس اليوم) يظهر كعملية واحدة. */
@@ -754,7 +754,7 @@ function collectTailoringSettingsFromDom() {
     const fee = Math.max(0, Number(row.querySelector(".tailor-prod-fee").value || 0));
     if (name) out.push({ name, fee: Math.round(fee * 100) / 100 });
   }
-  return out.length ? out : DEFAULT_TAILORING_PRODUCTS.map((p) => ({ ...p }));
+  return out.length ? out : FALLBACK_TAILORING_PRODUCTS.map((p) => ({ ...p }));
 }
 
 async function saveTailoringSettings() {
