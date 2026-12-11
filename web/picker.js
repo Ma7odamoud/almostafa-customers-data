@@ -56,6 +56,15 @@
     return !!activeOverlay;
   }
 
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("keydown", (e) => {
+      if (e && e.key === "Escape" && activeOverlay) {
+        if (e.preventDefault) e.preventDefault();
+        close();
+      }
+    });
+  }
+
   function open(opts) {
     close();
     const title = (opts && opts.title) || "اختار";

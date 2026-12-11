@@ -576,7 +576,7 @@
           ${s.customer_name ? `<span class="meta-chip">العميل: ${esc(s.customer_name)}</span>` : ""}
           ${s.customer_phone ? `<span class="meta-chip" dir="ltr">${esc(s.customer_phone)}</span>` : ""}
         </div>
-        ${isTailoring ? `<div class="notice-box">القماش ده جاي من طلب التفصيل ${esc(s.invoice_no || "")} — ظاهر هنا بسعره للمتابعة، ومش متسجل كفاتورة بيع منفصلة (الحسبة تبع التفصيل).</div>` : ""}
+        ${isTailoring ? `<div class="notice-box">القماش ده جاي من طلب التفصيل ${esc(s.invoice_no || "")} — ظاهر هنا بتكلفة المتر للمتابعة، ومش متسجل كفاتورة بيع منفصلة (الحسبة تبع التفصيل).</div>` : ""}
         ${s.reversal_of_id ? `<div class="notice-box">هذه فاتورة إلغاء للفاتورة ${esc(s.reversal_of_no || "")}. السبب: ${esc(s.reversal_reason || "")}</div>` : ""}
         ${s.reversed_by_id ? `<div class="notice-box">تم إلغاء هذه الفاتورة بالقيد ${esc(s.reversed_by_no || "")}.</div>` : ""}
 

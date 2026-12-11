@@ -181,15 +181,11 @@
           <input type="search" id="global-tx-search" placeholder="ابحث بالاسم أو التليفون أو القماش" autocomplete="off" />
         </div>
         <div class="filter-row-2">
-          <select id="global-tx-type" aria-label="نوع الطلب">
-            <option value="">كل الأنواع</option>
-            <option value="بدلة">بدلة</option>
-            <option value="قميص">قميص</option>
-            <option value="بنطلون">بنطلون</option>
-            <option value="جاكيت">جاكيت</option>
-            <option value="بليزر">بليزر</option>
-            <option value="أخرى">أخرى</option>
-          </select>
+          <input type="hidden" id="global-tx-type" value="" />
+          <button type="button" id="global-tx-type-btn" class="lux-picker-trigger" aria-label="نوع الطلب">
+            <span class="lux-trig-name">كل الأنواع</span>
+            <span class="lux-trig-chev" aria-hidden="true">▾</span>
+          </button>
           <label class="toggle-chip">
             <input type="checkbox" id="global-tx-unpaid" />
             <span>اللي عليه باقي بس</span>

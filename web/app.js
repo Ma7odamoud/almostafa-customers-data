@@ -1162,6 +1162,10 @@ function updateEditPaidPreview() {
   if (!state.editingPaid) return;
   const total = Number(state.editingPaid.op.total || 0);
   const paid = Number($("ep-paid").value || 0);
+  if (total > 0 && paid > total) {
+    $("ep-remaining").textContent = "أكبر من الإجمالي!";
+    return;
+  }
   $("ep-remaining").textContent = formatMoney(Math.round((total - paid) * 100) / 100);
 }
 
@@ -1170,6 +1174,8 @@ function openEditPaidModal(customerId, op) {
   state.editingPaid = { customerId, op };
   $("ep-summary").textContent = `${op.title} — الإجمالي: ${formatMoney(op.total)} ج.م — المدفوع حالياً: ${formatMoney(op.paid)} ج.م`;
   $("ep-paid").value = String(op.paid);
+  if (Number(op.total || 0) > 0) $("ep-paid").max = String(op.total);
+  else $("ep-paid").removeAttribute("max");
   updateEditPaidPreview();
   openModal("modal-edit-paid");
   setTimeout(() => {
@@ -1187,6 +1193,11 @@ async function saveEditPaidForm(e) {
   const newPaid = Math.round(Number($("ep-paid").value || 0) * 100) / 100;
   if (!Number.isFinite(newPaid) || newPaid < 0) {
     showToast("اكتب مبلغ مدفوع صحيح.", "error");
+    return;
+  }
+  const maxTotal = Math.round(Number(op.total || 0) * 100) / 100;
+  if (maxTotal > 0 && newPaid > maxTotal) {
+    showToast(`المبلغ المدفوع أكبر من إجمالي الطلب (${formatMoney(maxTotal)} ج.م).`, "error");
     return;
   }
   const ids = new Set(op.txs.map((t) => t.id));

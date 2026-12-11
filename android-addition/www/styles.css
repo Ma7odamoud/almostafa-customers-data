@@ -618,10 +618,15 @@ body.selecting .hint-line { visibility: hidden; }
 }
 .tailor-add-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 84px auto;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  gap: 8px;
   align-items: center;
   width: 100%;
+}
+.tailor-add-row .btn {
+  grid-column: 1 / -1;
+  width: 100%;
+  justify-content: center;
 }
 .tailor-add-row input {
   padding: 9px 8px;

@@ -735,13 +735,19 @@ function renderGlobalTransactions() {
 function syncProductTypeSelectors() {
   const prods = getTailoringProducts();
   const sel = $("global-tx-type");
-  if (sel) {
+  const btn = $("global-tx-type-btn");
+  if (sel && sel.tagName === "SELECT") {
     const cur = sel.value;
     sel.innerHTML =
       `<option value="">كل الأنواع</option>` +
       prods.map((p) => `<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)}</option>`).join("") +
       `<option value="أخرى">أخرى</option>`;
     sel.value = cur;
+  } else if (sel && btn && window.AlMostafaPicker) {
+    const cur = sel.value;
+    const valid = !cur || cur === "أخرى" || prods.some((p) => p.name === cur);
+    if (!valid) sel.value = "";
+    btn.innerHTML = window.AlMostafaPicker.renderOptionTriggerHtml(sel.value || "كل الأنواع", "كل الأنواع");
   }
   const dl = $("tx-item-types");
   if (dl) {
@@ -933,7 +939,7 @@ const cloud = AlMostafaCloud.create({
 function systemBadge(tx) {
   const info = cloud.orderInfo(tx.visitId);
   if (!info) return "";
-  return `<span class="cf-badge ${info.tone}">${escapeHtml(info.orderNo ? `في السيستم: ${info.orderNo}` : info.label)}</span>`;
+  return `<span class="cf-badge ${info.tone}">${escapeHtml(info.label)}</span>`;
 }
 
 function renderSystemStatus() {
@@ -1164,28 +1170,35 @@ function openOperationDetailModal(customer, op) {
 
 async function deliverOperation(customer, op) {
   if (!customer || !op || !(op.balance > 0)) return;
+  const cust = state.db.customers.find((c) => c.id === customer.id) || customer;
   const ok = await confirmDialog(
     "تأكيد التسليم والسداد",
-    `تأكيد تسليم «${op.title}» للعميل «${customer.name}» وسداد المتبقي (${formatMoney(op.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
+    `تأكيد تسليم «${op.title}» للعميل «${cust.name}» وسداد المتبقي (${formatMoney(op.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
   );
   if (!ok) return;
-  const today = new Date().toISOString().slice(0, 10);
+  const ts = nowIso();
+  touchSyncMeta(ts);
+  const today = todayIso();
+  const ids = new Set(op.txs.map((t) => t.id));
+  const targets = (cust.transactions || []).filter((t) => ids.has(t.id));
   const visited = new Set();
   let hadUnlinked = false;
-  for (const tx of op.txs) {
+  for (const tx of targets) {
     tx.paid = Number(tx.total || 0);
     tx.balance = 0;
+    tx.updatedAt = ts;
     if (tx.visitId) {
       if (!visited.has(tx.visitId)) {
         visited.add(tx.visitId);
-        cloud.queueOrderDeliver({ visitId: tx.visitId, customer, date: today });
+        cloud.queueOrderDeliver({ visitId: tx.visitId, customer: cust, date: today });
       }
     } else {
       hadUnlinked = true;
     }
   }
+  cust.updatedAt = ts;
   if (hadUnlinked) {
-    cloud.queueOrderDeliver({ customer, deliverAll: true, date: today });
+    cloud.queueOrderDeliver({ customer: cust, deliverAll: true, date: today });
   }
   await persistLocalAndSync();
   renderAll();
@@ -1194,34 +1207,39 @@ async function deliverOperation(customer, op) {
 
 async function deliverCustomer(customer) {
   if (!customer) return;
-  const totals = getCustomerTotals(customer);
+  const cust = state.db.customers.find((c) => c.id === customer.id) || customer;
+  const totals = getCustomerTotals(cust);
   if (!(totals.balance > 0)) return;
   const ok = await confirmDialog(
     "تأكيد التسليم والسداد",
-    `تأكيد تسليم كل طلبات «${customer.name}» وسداد المتبقي (${formatMoney(totals.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
+    `تأكيد تسليم كل طلبات «${cust.name}» وسداد المتبقي (${formatMoney(totals.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
   );
   if (!ok) return;
-  const today = new Date().toISOString().slice(0, 10);
+  const ts = nowIso();
+  touchSyncMeta(ts);
+  const today = todayIso();
   const visited = new Set();
   let hadUnlinked = false;
-  for (const tx of customer.transactions || []) {
+  for (const tx of cust.transactions || []) {
     const t = Number(tx.total || 0);
     const p = Number(tx.paid || 0);
     if (t > p) {
       tx.paid = t;
       tx.balance = 0;
+      tx.updatedAt = ts;
     }
     if (tx.visitId) {
       if (!visited.has(tx.visitId)) {
         visited.add(tx.visitId);
-        cloud.queueOrderDeliver({ visitId: tx.visitId, customer, date: today });
+        cloud.queueOrderDeliver({ visitId: tx.visitId, customer: cust, date: today });
       }
     } else {
       hadUnlinked = true;
     }
   }
+  cust.updatedAt = ts;
   if (hadUnlinked || visited.size === 0) {
-    cloud.queueOrderDeliver({ customer, deliverAll: true, date: today });
+    cloud.queueOrderDeliver({ customer: cust, deliverAll: true, date: today });
   }
   await persistLocalAndSync();
   renderAll();
@@ -1232,6 +1250,10 @@ function updateEditPaidPreview() {
   if (!state.editingPaid) return;
   const total = Number(state.editingPaid.op.total || 0);
   const paid = Number($("ep-paid").value || 0);
+  if (total > 0 && paid > total) {
+    $("ep-remaining").textContent = "أكبر من الإجمالي!";
+    return;
+  }
   $("ep-remaining").textContent = formatMoney(Math.round((total - paid) * 100) / 100);
 }
 
@@ -1240,6 +1262,8 @@ function openEditPaidModal(customerId, op) {
   state.editingPaid = { customerId, op };
   $("ep-summary").textContent = `${op.title} — الإجمالي: ${formatMoney(op.total)} ج.م — المدفوع حالياً: ${formatMoney(op.paid)} ج.م`;
   $("ep-paid").value = String(op.paid);
+  if (Number(op.total || 0) > 0) $("ep-paid").max = String(op.total);
+  else $("ep-paid").removeAttribute("max");
   updateEditPaidPreview();
   openModal("modal-edit-paid");
   setTimeout(() => {
@@ -1257,6 +1281,11 @@ async function saveEditPaidForm(e) {
   const newPaid = Math.round(Number($("ep-paid").value || 0) * 100) / 100;
   if (!Number.isFinite(newPaid) || newPaid < 0) {
     showToast("اكتب مبلغ مدفوع صحيح.", "error");
+    return;
+  }
+  const maxTotal = Math.round(Number(op.total || 0) * 100) / 100;
+  if (maxTotal > 0 && newPaid > maxTotal) {
+    showToast(`المبلغ المدفوع أكبر من إجمالي الطلب (${formatMoney(maxTotal)} ج.م).`, "error");
     return;
   }
   const ts = nowIso();
@@ -1820,6 +1849,30 @@ function bindEvents() {
   bindCustomerListGestures();
   $("global-tx-search").addEventListener("input", renderGlobalTransactions);
   $("global-tx-type").addEventListener("change", renderGlobalTransactions);
+  const gTypeBtn = $("global-tx-type-btn");
+  if (gTypeBtn) {
+    gTypeBtn.addEventListener("click", () => {
+      if (!window.AlMostafaPicker) return;
+      const prods = getTailoringProducts();
+      const items = [
+        { value: "", label: "كل الأنواع" },
+        ...prods.map((p) => ({ value: p.name, label: p.name })),
+        { value: "أخرى", label: "أخرى" },
+      ];
+      window.AlMostafaPicker.open({
+        title: "فلترة حسب نوع الطلب",
+        searchable: items.length > 8,
+        placeholder: "ابحث عن نوع القطعة...",
+        items,
+        value: $("global-tx-type").value,
+        onSelect: (val, item) => {
+          $("global-tx-type").value = val;
+          gTypeBtn.innerHTML = window.AlMostafaPicker.renderOptionTriggerHtml((item && item.label) || "كل الأنواع", "كل الأنواع");
+          renderGlobalTransactions();
+        },
+      });
+    });
+  }
   $("global-tx-unpaid").addEventListener("change", renderGlobalTransactions);
 
   $("btn-back-to-list").addEventListener("click", showCustomersList);

@@ -519,11 +519,19 @@
       if (!configured) return { skipped: true };
       changed();
       const sending = st.outbox.slice(0, 50);
-      const orderIds = Object.keys(st.orders).concat(
-        Object.entries(st.results)
-          .filter(([, r]) => r.kind === "order.create" && r.state === "DONE")
-          .map(([id]) => id)
-      );
+      const localVisitIds = [];
+      for (const c of adapter.getCustomers() || []) {
+        for (const tx of c.transactions || []) {
+          if (tx && tx.visitId) localVisitIds.push(String(tx.visitId).toLowerCase());
+        }
+      }
+      const orderIds = Object.keys(st.orders)
+        .concat(localVisitIds)
+        .concat(
+          Object.entries(st.results)
+            .filter(([, r]) => r.kind === "order.create" && r.state === "DONE")
+            .map(([id]) => id)
+        );
       const watchIds = Object.keys(st.watch).concat(sending.map((m) => m.msgId));
       const useV2 = st.schema != null && st.schema >= 12;
       const useV3 = st.schema != null && st.schema >= 13;

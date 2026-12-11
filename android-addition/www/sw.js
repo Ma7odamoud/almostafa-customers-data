@@ -1,5 +1,5 @@
 // v2: network-first حتى تصل التحديثات دائماً (v1 كان يعرض ملفات قديمة للأبد)
-const CACHE_NAME = "almostafa-android-v5";
+const CACHE_NAME = "almostafa-android-v6";
 const ASSETS = [
   "./",
   "./index.html",

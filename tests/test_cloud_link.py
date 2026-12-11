@@ -28,7 +28,7 @@ from storage import SYSTEM_ID_BASE, LocalDataStore  # noqa: E402
 
 class SharedFilesTests(unittest.TestCase):
     def test_desktop_and_android_use_the_same_shared_files(self) -> None:
-        for name in ("cloudsync.js", "custform.js", "custform.css", "cloud_sql.json"):
+        for name in ("picker.js", "cloudsync.js", "custform.js", "custform.css", "sales.js", "expenses.js", "cloud_sql.json"):
             web = (ROOT / "web" / name).read_bytes()
             android = (ROOT / "android-addition" / "www" / name).read_bytes()
             self.assertEqual(web, android, f"{name} لازم يبقى نفسه في web و android-addition/www")
@@ -41,7 +41,10 @@ class SharedFilesTests(unittest.TestCase):
 
     def test_statements_only_touch_the_inbox_and_the_app_views(self) -> None:
         sql = json.loads((ROOT / "web" / "cloud_sql.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(k for k in sql if not k.startswith("_")), {"ping", "send", "results", "orders", "fabrics", "customers", "deleted"})
+        self.assertEqual(
+            set(k for k in sql if not k.startswith("_")),
+            {"ping", "send", "results", "orders", "fabrics", "fabrics_v2", "customers", "deleted", "sales", "expense_categories", "expenses"},
+        )
         for name, text in sql.items():
             if name.startswith("_"):
                 continue
