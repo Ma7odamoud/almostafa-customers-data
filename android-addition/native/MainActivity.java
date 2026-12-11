@@ -2,6 +2,7 @@ package com.almostafa.tailoring;
 
 import android.os.Bundle;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -15,6 +16,24 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CloudSqlPlugin.class);
         super.onCreate(savedInstanceState);
         hideSystemBars();
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (bridge != null && bridge.getWebView() != null) {
+                    bridge.getWebView().evaluateJavascript(
+                        "(function(){ try { return window.__almostafaHandleBack ? window.__almostafaHandleBack() : 'exit'; } catch (e) { return 'exit'; } })()",
+                        value -> {
+                            if ("\"exit\"".equals(value)) {
+                                finish();
+                            }
+                        }
+                    );
+                } else {
+                    finish();
+                }
+            }
+        });
     }
 
     @Override

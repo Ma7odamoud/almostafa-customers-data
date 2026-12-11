@@ -1814,3 +1814,50 @@ document.addEventListener("DOMContentLoaded", async () => {
     showErrorBanner(err.message || "تعذر تحميل قاعدة البيانات المحلية.");
   }
 });
+
+let _lastBackAt = 0;
+window.__almostafaHandleBack = function handleAndroidBack() {
+  const active = document.activeElement;
+  if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) {
+    active.blur();
+    return "handled";
+  }
+  if (window.AlMostafaPicker && window.AlMostafaPicker.isOpen()) {
+    window.AlMostafaPicker.close();
+    return "handled";
+  }
+  const openModals = [...document.querySelectorAll(".modal-backdrop:not(.hidden)")];
+  if (openModals.length) {
+    const top = openModals[openModals.length - 1];
+    if (top.id === "modal-confirm" && $("confirm-cancel")) {
+      $("confirm-cancel").click();
+    } else if (top.id === "modal-sale-detail" && $("btn-close-sale-detail")) {
+      $("btn-close-sale-detail").click();
+    } else if (top.id) {
+      closeModal(top.id);
+    } else {
+      top.classList.add("hidden");
+    }
+    return "handled";
+  }
+  if (state.selectMode) {
+    setSelectMode(false);
+    return "handled";
+  }
+  if ($("mobile-customer-detail-view") && !$("mobile-customer-detail-view").classList.contains("hidden")) {
+    showCustomersList();
+    return "handled";
+  }
+  if (state.section !== "tailoring" || ($("tab-customers") && !$("tab-customers").classList.contains("active"))) {
+    switchSection("tailoring");
+    return "handled";
+  }
+  const now = Date.now();
+  if (now - _lastBackAt < 2000) {
+    return "exit";
+  }
+  _lastBackAt = now;
+  showToast("اضغط رجوع مرة تانية للخروج");
+  return "handled";
+};
+

@@ -86,10 +86,11 @@
             <p class="muted-text">المصروفات التشغيلية بس (إيجار، كهرباء، مواصلات، شاي...). مشتريات القماش بتتسجل في المخزن وأجر الترزي على الطلب.</p>
 
             <div class="cf-field">
-              <label for="exp-cat">بند المصروف <span class="cf-req">*</span></label>
-              <select id="exp-cat"></select>
+              <label>بند المصروف <span class="cf-req">*</span></label>
+              <input type="hidden" id="exp-cat" value="" />
+              <button type="button" id="exp-cat-btn" class="lux-picker-btn"></button>
             </div>
-            <div class="tailor-add-row" style="margin-bottom:10px;grid-template-columns:1fr auto">
+            <div class="tailor-add-row" style="margin-bottom:10px;grid-template-columns:minmax(0,1fr) auto">
               <input type="text" id="exp-new-cat-name" maxlength="100" placeholder="أو اكتب اسم بند مصروف جديد..." />
               <button type="button" id="btn-exp-add-cat" class="btn btn-navy-outline btn-sm">+ بند جديد</button>
             </div>
@@ -139,7 +140,7 @@
             </div>
             <div class="cf-grid cf-grid-2" style="margin-top:8px">
               <div class="cf-field">
-                <select id="exp-filter-cat" aria-label="بند المصروف"></select>
+                <button type="button" id="exp-filter-cat" class="lux-picker-btn" aria-label="بند المصروف"></button>
               </div>
               <button type="button" id="btn-exp-all-dates" class="btn btn-ghost btn-sm">كل الفترات</button>
             </div>
@@ -179,20 +180,24 @@
       }
     }
 
-    function renderCategorySelects() {
-      const cats = categories();
-      const sel = $q("#exp-cat");
-      const cur = sel.value;
-      sel.innerHTML =
-        `<option value="">— اختار البند —</option>` +
-        cats.map((c) => `<option value="${c.id != null ? c.id : `name:${esc(c.name)}`}">${esc(c.name)}</option>`).join("");
-      if (cur) sel.value = cur;
+    function catLabelForValue(val) {
+      if (!val) return "";
+      if (String(val).startsWith("name:")) return String(val).slice(5);
+      const found = categories().find((c) => String(c.id) === String(val));
+      return found ? found.name : "";
+    }
 
-      const fSel = $q("#exp-filter-cat");
-      const fCur = filterCat;
-      fSel.innerHTML =
-        `<option value="">كل البنود</option>` +
-        cats.map((c) => `<option value="${esc(c.name)}" ${c.name === fCur ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+    function renderCategorySelects() {
+      const Picker = window.AlMostafaPicker;
+      const curLabel = catLabelForValue($q("#exp-cat").value);
+      $q("#exp-cat-btn").innerHTML = Picker
+        ? Picker.renderOptionTriggerHtml(curLabel, "اختار بند المصروف")
+        : esc(curLabel || "اختار بند المصروف");
+
+      const fLabel = filterCat || "كل البنود";
+      $q("#exp-filter-cat").innerHTML = Picker
+        ? Picker.renderOptionTriggerHtml(fLabel, "كل البنود")
+        : esc(fLabel);
     }
 
     function renderQuickTotals() {
@@ -337,8 +342,8 @@
       }
       cloud.queueExpenseCategory(name);
       inp.value = "";
-      renderCategorySelects();
       $q("#exp-cat").value = `name:${name}`;
+      renderCategorySelects();
       showToast("تمت إضافة البند الجديد.");
     }
 
@@ -354,6 +359,22 @@
     $q("#btn-exp-save").addEventListener("click", saveExpense);
     $q("#btn-exp-reset").addEventListener("click", resetForm);
     $q("#btn-exp-add-cat").addEventListener("click", addCategory);
+    $q("#exp-cat-btn").addEventListener("click", () => {
+      if (!window.AlMostafaPicker) return;
+      const cats = [...categories()].sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ar"));
+      window.AlMostafaPicker.open({
+        title: "اختار بند المصروف",
+        searchable: cats.length > 7,
+        placeholder: "ابحث عن البند...",
+        emptyText: "مفيش بنود مصروفات لسه — اكتب اسم بند جديد واضغط + بند جديد.",
+        items: cats.map((c) => ({ value: c.id != null ? String(c.id) : `name:${c.name}`, label: c.name })),
+        value: $q("#exp-cat").value,
+        onSelect: (val) => {
+          $q("#exp-cat").value = val || "";
+          renderCategorySelects();
+        },
+      });
+    });
     $q("#exp-date").value = todayIso();
     $q("#exp-filter-from").value = filterFrom;
     $q("#exp-filter-to").value = filterTo;
@@ -365,9 +386,21 @@
       filterTo = e.target.value;
       renderList();
     });
-    $q("#exp-filter-cat").addEventListener("change", (e) => {
-      filterCat = e.target.value;
-      renderList();
+    $q("#exp-filter-cat").addEventListener("click", () => {
+      if (!window.AlMostafaPicker) return;
+      const cats = [...categories()].sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "ar"));
+      window.AlMostafaPicker.open({
+        title: "فلترة ببند المصروف",
+        searchable: cats.length > 7,
+        placeholder: "ابحث عن البند...",
+        items: [{ value: "", label: "كل البنود" }, ...cats.map((c) => ({ value: c.name, label: c.name }))],
+        value: filterCat,
+        onSelect: (val) => {
+          filterCat = val || "";
+          renderCategorySelects();
+          renderList();
+        },
+      });
     });
     $q("#exp-filter-search").addEventListener("input", (e) => {
       filterSearch = e.target.value;
