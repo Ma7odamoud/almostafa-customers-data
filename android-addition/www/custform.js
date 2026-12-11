@@ -108,17 +108,6 @@
       return (cloud && cloud.fabrics()) || [];
     }
 
-    function fabricOptions(filter, selected) {
-      const q = String(filter || "").trim().toLowerCase();
-      const opts = fabrics()
-        .filter((f) => !q || f.id === selected || `${f.sku} ${f.name} ${f.type}`.toLowerCase().includes(q))
-        .map((f) => {
-          const price = f.price == null ? "السعر عند الطلب" : `${f.price} ج.م للمتر`;
-          return `<option value="${f.id}" ${f.id === selected ? "selected" : ""}>${esc(f.sku)} — ${esc(f.name)} — متاح ${f.available} م — ${esc(price)}</option>`;
-        });
-      return `<option value="">اختار القماش...</option>${opts.join("")}`;
-    }
-
     function add(data) {
       const d = data || {};
       const key = ++seq;
@@ -127,6 +116,7 @@
       const source = d.fabricSource === "CUSTOMER" ? "CUSTOMER" : "STORE";
       const autoFee = !isOther ? feeFor(initialType) : 0;
       const initialFee = d.tailorFee != null ? d.tailorFee : (autoFee > 0 ? autoFee : "");
+      const initialFabricId = d.fabricId || null;
       const card = document.createElement("div");
       card.className = "cf-item";
       card.dataset.key = String(key);
@@ -139,10 +129,8 @@
         <div class="cf-grid cf-grid-2">
           <div class="cf-field">
             <label>نوع القطعة <span class="cf-req">*</span></label>
-            <select class="cf-type">
-              ${productNames.map((t) => `<option value="${esc(t)}" ${!isOther && initialType === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
-              <option value="${OTHER}" ${isOther ? "selected" : ""}>${OTHER} (اكتبها)</option>
-            </select>
+            <input type="hidden" class="cf-type" value="${esc(isOther ? OTHER : initialType)}" />
+            <button type="button" class="lux-picker-btn cf-type-btn"></button>
             <input type="text" class="cf-type-other ${isOther ? "" : "hidden"}" maxlength="60" placeholder="اكتب نوع القطعة، مثلاً: قميص" value="${isOther ? esc(d.itemType) : ""}" />
             <div class="cf-err" data-err="type"></div>
           </div>
@@ -156,8 +144,8 @@
         </div>
         <div class="cf-field cf-store ${source === "STORE" ? "" : "hidden"}">
           <label>القماش من مخزن المحل <span class="cf-req">*</span></label>
-          <input type="search" class="cf-fabric-filter" placeholder="دور بالاسم أو الكود..." />
-          <select class="cf-fabric">${fabricOptions("", d.fabricId || null)}</select>
+          <input type="hidden" class="cf-fabric" value="${initialFabricId ? esc(initialFabricId) : ""}" />
+          <button type="button" class="lux-picker-btn cf-fabric-btn"></button>
           <div class="cf-hint cf-fabric-info"></div>
           <div class="cf-err" data-err="fabric"></div>
         </div>
@@ -191,24 +179,65 @@
       list.appendChild(card);
 
       const $q = (sel) => card.querySelector(sel);
+      const Picker = window.AlMostafaPicker;
+
+      function syncTypeBtn() {
+        const val = $q(".cf-type").value;
+        const label = val === OTHER ? `${OTHER} (اكتبها)` : val;
+        $q(".cf-type-btn").innerHTML = Picker
+          ? Picker.renderOptionTriggerHtml(label, "اختار نوع القطعة")
+          : esc(label);
+      }
+
+      function syncFabricBtn() {
+        const fid = Number($q(".cf-fabric").value) || null;
+        const f = fid && cloud ? cloud.fabric(fid) : null;
+        $q(".cf-fabric-btn").innerHTML = Picker
+          ? Picker.renderFabricTriggerHtml(f, "اختار القماش من المخزن")
+          : esc(f ? f.name : "اختار القماش من المخزن");
+      }
+
       $q(".cf-remove").addEventListener("click", () => {
         card.remove();
         if (!list.children.length) add();
         renumber();
         onTotals && onTotals();
       });
-      $q(".cf-type").addEventListener("change", () => {
-        const val = $q(".cf-type").value;
-        $q(".cf-type-other").classList.toggle("hidden", val !== OTHER);
-        if (val === OTHER) {
-          $q(".cf-type-other").focus();
-        } else if (card.dataset.feeManual !== "1") {
-          const f = feeFor(val);
-          $q(".cf-fee").value = f > 0 ? String(f) : "";
-          $q(".cf-fee-hint").textContent = f > 0 ? "تلقائي من الإعدادات" : "";
-        }
-        onTotals && onTotals();
+
+      $q(".cf-type-btn").addEventListener("click", () => {
+        if (!Picker) return;
+        const items = productNames.map((t) => {
+          const fee = feeFor(t);
+          return {
+            value: t,
+            label: t,
+            badge: fee > 0 ? `أجر الترزي ${fee} ج.م` : "",
+            badgeTone: "gold",
+          };
+        });
+        items.push({ value: OTHER, label: `${OTHER} (اكتبها بنفسك)`, badge: "", badgeTone: "ok" });
+        Picker.open({
+          title: "اختار نوع القطعة",
+          searchable: items.length > 7,
+          placeholder: "ابحث عن نوع القطعة...",
+          items,
+          value: $q(".cf-type").value,
+          onSelect: (val) => {
+            $q(".cf-type").value = val;
+            syncTypeBtn();
+            $q(".cf-type-other").classList.toggle("hidden", val !== OTHER);
+            if (val === OTHER) {
+              $q(".cf-type-other").focus();
+            } else if (card.dataset.feeManual !== "1") {
+              const f = feeFor(val);
+              $q(".cf-fee").value = f > 0 ? String(f) : "";
+              $q(".cf-fee-hint").textContent = f > 0 ? "تلقائي من الإعدادات" : "";
+            }
+            onTotals && onTotals();
+          },
+        });
       });
+
       card.querySelectorAll(`input[name="cf-src-${key}"]`).forEach((r) =>
         r.addEventListener("change", () => {
           const store = card.querySelector(`input[name="cf-src-${key}"]:checked`).value === "STORE";
@@ -218,11 +247,21 @@
           info();
         })
       );
-      $q(".cf-fabric-filter").addEventListener("input", () => {
-        const sel = Number($q(".cf-fabric").value) || null;
-        $q(".cf-fabric").innerHTML = fabricOptions($q(".cf-fabric-filter").value, sel);
+
+      $q(".cf-fabric-btn").addEventListener("click", () => {
+        if (!Picker) return;
+        Picker.openFabricPicker({
+          fabrics: fabrics(),
+          selectedId: Number($q(".cf-fabric").value) || null,
+          title: "اختار القماش من المخزن",
+          onSelect: (f) => {
+            $q(".cf-fabric").value = f ? String(f.id) : "";
+            syncFabricBtn();
+            info();
+          },
+        });
       });
-      $q(".cf-fabric").addEventListener("change", info);
+
       $q(".cf-meters").addEventListener("input", info);
       $q(".cf-price").addEventListener("input", () => onTotals && onTotals());
       $q(".cf-fee").addEventListener("input", () => {
@@ -232,6 +271,7 @@
       });
 
       function info() {
+        syncFabricBtn();
         const f = cloud && cloud.fabric(Number($q(".cf-fabric").value));
         const el = $q(".cf-fabric-info");
         if (!fabrics().length) {
@@ -243,14 +283,16 @@
           return;
         }
         const m = num($q(".cf-meters").value);
-        const parts = [`المتاح: ${f.available} متر`];
-        if (f.price != null) parts.push(`سعر المتر: ${f.price} ج.م`);
-        if (f.price != null && m > 0) parts.push(`تمن القماش: ${money(Math.round(f.price * m * 100) / 100)}`);
+        const parts = [`متبقي في المخزن: ${f.available} متر`];
+        if (f.price != null && m > 0) parts.push(`تقدير القماش: ${money(Math.round(f.price * m * 100) / 100)}`);
         el.textContent = parts.join(" • ");
       }
+      syncTypeBtn();
+      syncFabricBtn();
       info();
       renumber();
       onTotals && onTotals();
+      card._refreshFabric = info;
       return card;
     }
 
@@ -263,9 +305,7 @@
 
     function refreshFabrics() {
       list.querySelectorAll(".cf-item").forEach((card) => {
-        const sel = Number(card.querySelector(".cf-fabric").value) || null;
-        card.querySelector(".cf-fabric").innerHTML = fabricOptions(card.querySelector(".cf-fabric-filter").value, sel);
-        card.querySelector(".cf-fabric").dispatchEvent(new Event("change"));
+        if (card._refreshFabric) card._refreshFabric();
       });
     }
 
@@ -324,7 +364,7 @@
           itemType,
           fabricSource: source,
           fabricId: source === "STORE" ? fabricId : null,
-          fabricName: source === "STORE" ? (f ? `${f.name} (${f.sku})` : "") : $q(".cf-fabric-name").value.trim(),
+          fabricName: source === "STORE" ? (f ? f.name : "") : $q(".cf-fabric-name").value.trim(),
           meters: meters == null ? "" : meters,
           price,
           tailorFee: fee || 0,

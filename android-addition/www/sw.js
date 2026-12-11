@@ -1,5 +1,5 @@
 // v2: network-first حتى تصل التحديثات دائماً (v1 كان يعرض ملفات قديمة للأبد)
-const CACHE_NAME = "almostafa-android-v4";
+const CACHE_NAME = "almostafa-android-v6";
 const ASSETS = [
   "./",
   "./index.html",
@@ -8,8 +8,11 @@ const ASSETS = [
   "./db.js",
   "./gdrive.js",
   "./cloudsync.js",
+  "./picker.js",
   "./custform.js",
   "./custform.css",
+  "./sales.js",
+  "./expenses.js",
   "./cloud_sql.json",
   "./app.js",
   "./logo.png",

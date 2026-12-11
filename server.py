@@ -14,7 +14,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-import config
+try:
+    import config
+except ModuleNotFoundError:
+    import config_defaults as config  # type: ignore[no-redef]
 from cloudlink import CloudLink, CloudLinkError
 from gdrive import GoogleDriveClient, GoogleDriveError
 from storage import LocalDataStore, StorageError, ValidationError

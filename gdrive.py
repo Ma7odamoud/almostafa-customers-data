@@ -18,7 +18,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
-import config
+try:
+    import config
+except ModuleNotFoundError:
+    import config_defaults as config  # type: ignore[no-redef]
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"

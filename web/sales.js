@@ -147,7 +147,7 @@
               </div>
               <div class="cf-grid cf-grid-2" style="margin-top:8px">
                 <div class="cf-field">
-                  <select id="sales-filter-type" aria-label="نوع القماش"></select>
+                  <button type="button" id="sales-filter-type" class="lux-picker-btn" aria-label="نوع القماش"></button>
                 </div>
                 <button type="button" id="btn-sales-all-dates" class="btn btn-ghost btn-sm">كل الفترات</button>
               </div>
@@ -228,27 +228,18 @@
       }
     }
 
-    function fabricOptionsHtml(filter, selectedId) {
-      const q = String(filter || "").trim().toLowerCase();
-      const opts = fabrics()
-        .filter((f) => !q || f.id === selectedId || `${f.sku} ${f.name} ${f.type}`.toLowerCase().includes(q))
-        .map((f) => {
-          const priceStr = f.price == null ? "" : ` — ${f.price} ج.م/م`;
-          return `<option value="${f.id}" ${f.id === selectedId ? "selected" : ""}>${esc(f.sku)} — ${esc(f.name)} — متاح ${f.available} م${esc(priceStr)}</option>`;
-        });
-      return `<option value="">اختار القماش...</option>${opts.join("")}`;
-    }
-
     function renderLines() {
       const container = $q("#sales-lines-host");
       const preview = computePreview();
+      const Picker = window.AlMostafaPicker;
       container.innerHTML = lines
         .map((l, idx) => {
           const f = fabricById(l.fabricId);
           const p = preview[idx];
-          const avgHint = f
-            ? `متاح ${f.available} م${f.avgCost ? ` · متوسط التكلفة ${egp(f.avgCost)}/م` : ""}`
-            : "";
+          const avgHint = f && f.avgCost ? `متوسط التكلفة ${egp(f.avgCost)}/م` : "";
+          const trigHtml = Picker
+            ? Picker.renderFabricTriggerHtml(f, "اختار القماش من المخزن")
+            : esc(f ? f.name : "اختار القماش من المخزن");
           return `
             <div class="cf-item sale-line-card" data-key="${l.key}">
               <div class="cf-item-head">
@@ -257,8 +248,7 @@
               </div>
               <div class="cf-field">
                 <label>القماش <span class="cf-req">*</span></label>
-                <input type="search" class="sl-filter" data-key="${l.key}" value="${esc(l.filter)}" placeholder="دور بالاسم أو الكود..." />
-                <select class="sl-fabric" data-key="${l.key}">${fabricOptionsHtml(l.filter, l.fabricId)}</select>
+                <button type="button" class="lux-picker-btn sl-fabric-btn" data-key="${l.key}">${trigHtml}</button>
                 ${avgHint ? `<div class="cf-hint">${esc(avgHint)}</div>` : ""}
               </div>
               <div class="cf-grid cf-grid-2">
@@ -295,23 +285,20 @@
           renderLines();
         });
       });
-      container.querySelectorAll(".sl-filter").forEach((inp) => {
-        inp.addEventListener("input", () => {
-          const line = lines.find((x) => x.key === Number(inp.dataset.key));
-          if (!line) return;
-          line.filter = inp.value;
-          const sel = inp.parentElement.querySelector(".sl-fabric");
-          sel.innerHTML = fabricOptionsHtml(line.filter, line.fabricId);
-        });
-      });
-      container.querySelectorAll(".sl-fabric").forEach((sel) => {
-        sel.addEventListener("change", () => {
-          const line = lines.find((x) => x.key === Number(sel.dataset.key));
-          if (!line) return;
-          line.fabricId = Number(sel.value) || null;
-          const f = fabricById(line.fabricId);
-          if (f && f.price != null && !line.price) line.price = String(f.price);
-          renderLines();
+      container.querySelectorAll(".sl-fabric-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const line = lines.find((x) => x.key === Number(btn.dataset.key));
+          if (!line || !window.AlMostafaPicker) return;
+          window.AlMostafaPicker.openFabricPicker({
+            fabrics: fabrics(),
+            selectedId: line.fabricId,
+            title: "اختار القماش من المخزن",
+            onSelect: (f) => {
+              line.fabricId = f ? f.id : null;
+              if (f && f.price != null && !line.price) line.price = String(f.price);
+              renderLines();
+            },
+          });
         });
       });
       container.querySelectorAll(".sl-qty").forEach((inp) => {
@@ -455,10 +442,12 @@
     }
 
     function renderTypeFilter() {
-      const sel = $q("#sales-filter-type");
-      const types = [...new Set(fabrics().map((f) => f.type).filter(Boolean))].sort();
-      const cur = filterType;
-      sel.innerHTML = `<option value="">كل الأنواع</option>${types.map((t) => `<option value="${esc(t)}" ${t === cur ? "selected" : ""}>${esc(t)}</option>`).join("")}`;
+      const btn = $q("#sales-filter-type");
+      if (!btn) return;
+      const label = filterType || "كل الأنواع";
+      btn.innerHTML = window.AlMostafaPicker
+        ? window.AlMostafaPicker.renderOptionTriggerHtml(label, "كل الأنواع")
+        : esc(label);
     }
 
     function filteredSales() {
@@ -587,7 +576,7 @@
           ${s.customer_name ? `<span class="meta-chip">العميل: ${esc(s.customer_name)}</span>` : ""}
           ${s.customer_phone ? `<span class="meta-chip" dir="ltr">${esc(s.customer_phone)}</span>` : ""}
         </div>
-        ${isTailoring ? `<div class="notice-box">القماش ده جاي من طلب التفصيل ${esc(s.invoice_no || "")} — ظاهر هنا بسعره للمتابعة، ومش متسجل كفاتورة بيع منفصلة (الحسبة تبع التفصيل).</div>` : ""}
+        ${isTailoring ? `<div class="notice-box">القماش ده جاي من طلب التفصيل ${esc(s.invoice_no || "")} — ظاهر هنا بتكلفة المتر للمتابعة، ومش متسجل كفاتورة بيع منفصلة (الحسبة تبع التفصيل).</div>` : ""}
         ${s.reversal_of_id ? `<div class="notice-box">هذه فاتورة إلغاء للفاتورة ${esc(s.reversal_of_no || "")}. السبب: ${esc(s.reversal_reason || "")}</div>` : ""}
         ${s.reversed_by_id ? `<div class="notice-box">تم إلغاء هذه الفاتورة بالقيد ${esc(s.reversed_by_no || "")}.</div>` : ""}
 
@@ -604,7 +593,7 @@
                   <div class="tx-card-top">
                     <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
                       <input type="checkbox" data-sd-chk="${l.id}" ${checked ? "checked" : ""} />
-                      <span class="tx-item">${esc(l.fabric_name)} ${l.sku ? `<small>(${esc(l.sku)})</small>` : ""}</span>
+                      <span class="tx-item">${esc(l.fabric_name)}</span>
                     </label>
                     <span class="tx-date">${metersText(l.qty)}</span>
                   </div>
@@ -844,9 +833,21 @@
       filterTo = e.target.value;
       renderSalesList();
     });
-    $q("#sales-filter-type").addEventListener("change", (e) => {
-      filterType = e.target.value;
-      renderSalesList();
+    $q("#sales-filter-type").addEventListener("click", () => {
+      if (!window.AlMostafaPicker) return;
+      const types = [...new Set(fabrics().map((f) => f.type).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ar"));
+      window.AlMostafaPicker.open({
+        title: "فلترة بنوع القماش",
+        searchable: types.length > 7,
+        placeholder: "ابحث عن النوع...",
+        items: [{ value: "", label: "كل الأنواع" }, ...types.map((t) => ({ value: t, label: t }))],
+        value: filterType,
+        onSelect: (val) => {
+          filterType = val || "";
+          renderTypeFilter();
+          renderSalesList();
+        },
+      });
     });
     $q("#sales-filter-search").addEventListener("input", (e) => {
       filterSearch = e.target.value;

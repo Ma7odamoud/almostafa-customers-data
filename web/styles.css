@@ -1239,3 +1239,13 @@ body { font-size: 1rem; background: var(--bg); line-height: 1.5; -webkit-font-sm
   border-color: #dc2626 !important;
   background: #fef2f2 !important;
 }
+.btn-deliver {
+  background: linear-gradient(135deg, #059669 0%, #047857 100%);
+  color: #fff;
+  border: none;
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.28);
+}
+.btn-deliver:hover {
+  filter: brightness(1.06);
+}
+
