@@ -37,7 +37,7 @@ body {
   color: var(--text);
   direction: rtl;
   line-height: 1.5;
-  padding-bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-h) + 40px + env(safe-area-inset-bottom, 0px));
   -webkit-font-smoothing: antialiased;
 }
 
@@ -310,11 +310,11 @@ body.selecting .hint-line { visibility: hidden; }
 .text-gold { color: var(--gold-deep); }
 
 /* ---------- الإعدادات ---------- */
-.settings-card { padding: 0; overflow: hidden; }
-.settings-card > *:not(summary) { margin-left: 14px; margin-right: 14px; }
-.settings-card > :last-child { margin-bottom: 14px; }
+.settings-card { padding: 0 14px 14px; overflow: hidden; }
+.settings-card:not([open]) { padding-bottom: 0; }
 .settings-head {
   display: flex; align-items: center; gap: 12px; padding: 14px; min-height: 64px;
+  margin: 0 -14px;
   cursor: pointer; list-style: none;
 }
 .settings-head::-webkit-details-marker { display: none; }
