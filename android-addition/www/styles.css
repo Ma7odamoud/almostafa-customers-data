@@ -140,6 +140,8 @@ body {
 .btn-block { width: 100%; }
 .btn-gold { background: var(--gold); color: var(--navy); box-shadow: 0 2px 8px rgba(201, 162, 39, 0.35); }
 .btn-gold:hover { background: var(--gold-hover); }
+.btn-deliver { background: linear-gradient(135deg, #059669 0%, #047857 100%); color: #fff; box-shadow: 0 3px 10px rgba(5, 150, 105, 0.32); }
+.btn-deliver:hover { filter: brightness(1.06); }
 .btn-navy-outline { background: #fff; color: var(--navy); border: 1.5px solid var(--navy); }
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-danger-outline { background: #fff; color: var(--danger); border: 1.5px solid #e9b4ae; }
@@ -276,7 +278,8 @@ body.selecting .hint-line { visibility: hidden; }
 .tx-card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; width: 100%; }
 .tx-card-actions .btn { width: 100%; min-width: 0; padding: 8px 8px; font-size: 0.88rem; }
 .tx-card-actions .btn:only-child,
-.tx-card-actions .btn:first-child:nth-last-child(3) { grid-column: 1 / -1; }
+.tx-card-actions .btn:first-child:nth-last-child(3),
+.tx-card-actions .btn:first-child:nth-last-child(5) { grid-column: 1 / -1; }
 
 .filter-row-2 { display: flex; gap: 8px; align-items: stretch; margin-top: 10px; width: 100%; flex-wrap: wrap; }
 .filter-row-2 select {

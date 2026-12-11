@@ -243,6 +243,25 @@
       return queue("order.setPaid", { orderMsgId: visitId, paid: val, date: date || todayIso(), note: note || "" });
     }
 
+    function queueOrderDeliver({ visitId, customer, deliverAll, date }) {
+      const d = date || todayIso();
+      if (visitId) {
+        st.outbox = st.outbox.filter((x) => !(x.kind === "order.deliver" && x.payload.orderMsgId === visitId));
+        return queue("order.deliver", { orderMsgId: visitId, date: d });
+      }
+      if (deliverAll && customer) {
+        return queue("order.deliver", {
+          deliverAll: true,
+          customerSysId: customer.sysId || null,
+          appId: customer.id || null,
+          phone: toSystemPhone(customer.phone || "") || null,
+          name: String(customer.name || "").trim() || null,
+          date: d,
+        });
+      }
+      return null;
+    }
+
     /**
      * sale = { date, customerName, customerPhone, notes, lines: [{fabricId, fabricName, sku, typeName, meters, unitPrice, unitCost, revenue, cost, profit}] }
      */
@@ -564,7 +583,7 @@
         if (r.state === "DONE" && r.kind !== "customer.delete" && result && result.customerId && w && w.appId) {
           links.push({ appId: w.appId, customerId: result.customerId, uid: result.uid || null });
         }
-        if (r.state === "DONE" && (r.kind === "customer.save" || r.kind === "customer.delete" || r.kind === "order.setPaid" || r.kind === "sale.reverse")) delete st.results[id]; // مش محتاجينها تاني
+        if (r.state === "DONE" && (r.kind === "customer.save" || r.kind === "customer.delete" || r.kind === "order.setPaid" || r.kind === "order.deliver" || r.kind === "sale.reverse")) delete st.results[id]; // مش محتاجينها تاني
       }
       // 3) حالة الطلبات في السيستم
       for (const o of res[i++] || []) {
@@ -819,6 +838,7 @@
       queueOrder,
       queuePayment,
       queueSetPaid,
+      queueOrderDeliver,
       queueSale,
       queueSaleReverse,
       queueExpense,

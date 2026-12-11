@@ -516,6 +516,13 @@ function renderSelectedCustomer() {
   $("cust-stat-balance").textContent = formatMoney(totals.balance);
   $("cust-stat-balance").classList.toggle("is-clear", totals.balance <= 0);
 
+  const deliverCustBtn = $("btn-deliver-customer");
+  if (deliverCustBtn) {
+    deliverCustBtn.classList.toggle("hidden", !(totals.balance > 0));
+    deliverCustBtn.textContent = `✓ تم التسليم — سداد المتبقي (${formatMoney(totals.balance)} ج.م)`;
+    deliverCustBtn.onclick = totals.balance > 0 ? () => deliverCustomer(customer) : null;
+  }
+
   const renderMeasCards = (list) =>
     list
       .map(([key, label]) => {
@@ -577,6 +584,7 @@ function renderSelectedCustomer() {
             <span>المتبقي<strong class="${op.balance > 0 ? "text-gold" : ""}">${formatMoney(op.balance)}</strong></span>
           </div>
           <div class="tx-card-actions">
+            ${op.balance > 0 ? `<button class="btn btn-deliver btn-sm" data-deliver-op="${idx}">✓ تم التسليم</button>` : ""}
             <button class="btn btn-gold btn-sm" data-edit-paid="${idx}">${icon("edit")}<span>تعديل المدفوع</span></button>
             <button class="btn btn-navy-outline btn-sm" data-open-op="${idx}"><span>التفاصيل</span></button>
             ${op.txs.length === 1 && (!op.primaryTx.items || op.primaryTx.items.length <= 1) ? `<button class="btn btn-navy-outline btn-sm" data-edit-tx="${op.primaryTx.id}">${icon("edit")}<span>تعديل</span></button>` : ""}
@@ -587,6 +595,12 @@ function renderSelectedCustomer() {
     })
     .join("");
 
+  box.querySelectorAll("[data-deliver-op]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      deliverOperation(customer, ops[Number(btn.dataset.deliverOp)]);
+    });
+  });
   box.querySelectorAll("[data-open-op]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -680,10 +694,25 @@ function renderGlobalTransactions() {
           <span>المدفوع<strong class="text-success">${formatMoney(op.paid)}</strong></span>
           <span>المتبقي<strong class="${op.balance > 0 ? "text-gold" : ""}">${formatMoney(op.balance)}</strong></span>
         </div>
+        ${
+          op.balance > 0
+            ? `<div class="tx-card-actions">
+                 <button class="btn btn-deliver btn-sm" data-global-deliver="${idx}">✓ تم التسليم</button>
+               </div>`
+            : ""
+        }
       </div>
     `
     )
     .join("");
+
+  box.querySelectorAll("[data-global-deliver]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const row = rows[Number(btn.dataset.globalDeliver)];
+      if (row) deliverOperation(row.customer, row.op);
+    });
+  });
 
   box.querySelectorAll("[data-jump-cust]").forEach((link) => {
     link.addEventListener("click", (e) => {
@@ -1112,17 +1141,91 @@ function openOperationDetailModal(customer, op) {
     <h4 class="section-title">تفاصيل القطع (${op.items.length})</h4>
     <div class="op-items-list">${piecesHtml}</div>
     ${op.note ? `<p class="muted-text" style="margin-top:10px">ملاحظات العملية: ${escapeHtml(op.note)}</p>` : ""}
-    <div class="cf-actions" style="margin-top:14px">
-      <button type="button" id="btn-op-detail-paid" class="btn btn-gold">${icon("edit")}<span>تعديل المدفوع</span></button>
+    <div class="cf-actions" style="margin-top:14px;flex-wrap:wrap">
+      ${op.balance > 0 ? `<button type="button" id="btn-op-detail-deliver" class="btn btn-deliver" style="flex:1 1 100%">✓ تم التسليم — سداد المتبقي (${formatMoney(op.balance)} ج.م)</button>` : ""}
+      <button type="button" id="btn-op-detail-paid" class="btn btn-gold" style="flex:1">${icon("edit")}<span>تعديل المدفوع</span></button>
       <button type="button" class="btn btn-ghost" data-close="modal-op-detail">إغلاق</button>
     </div>
   `;
   $("op-detail-body").querySelector("[data-close='modal-op-detail']").addEventListener("click", () => closeModal("modal-op-detail"));
+  const delBtn = $("btn-op-detail-deliver");
+  if (delBtn) {
+    delBtn.addEventListener("click", () => {
+      closeModal("modal-op-detail");
+      deliverOperation(customer, op);
+    });
+  }
   $("btn-op-detail-paid").addEventListener("click", () => {
     closeModal("modal-op-detail");
     openEditPaidModal(customer.id, op);
   });
   openModal("modal-op-detail");
+}
+
+async function deliverOperation(customer, op) {
+  if (!customer || !op || !(op.balance > 0)) return;
+  const ok = await confirmDialog(
+    "تأكيد التسليم والسداد",
+    `تأكيد تسليم «${op.title}» للعميل «${customer.name}» وسداد المتبقي (${formatMoney(op.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
+  );
+  if (!ok) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const visited = new Set();
+  let hadUnlinked = false;
+  for (const tx of op.txs) {
+    tx.paid = Number(tx.total || 0);
+    tx.balance = 0;
+    if (tx.visitId) {
+      if (!visited.has(tx.visitId)) {
+        visited.add(tx.visitId);
+        cloud.queueOrderDeliver({ visitId: tx.visitId, customer, date: today });
+      }
+    } else {
+      hadUnlinked = true;
+    }
+  }
+  if (hadUnlinked) {
+    cloud.queueOrderDeliver({ customer, deliverAll: true, date: today });
+  }
+  await persistLocalAndSync();
+  renderAll();
+  showToast("تم التسليم وسداد الحساب بالكامل وإرساله للسيستم.");
+}
+
+async function deliverCustomer(customer) {
+  if (!customer) return;
+  const totals = getCustomerTotals(customer);
+  if (!(totals.balance > 0)) return;
+  const ok = await confirmDialog(
+    "تأكيد التسليم والسداد",
+    `تأكيد تسليم كل طلبات «${customer.name}» وسداد المتبقي (${formatMoney(totals.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
+  );
+  if (!ok) return;
+  const today = new Date().toISOString().slice(0, 10);
+  const visited = new Set();
+  let hadUnlinked = false;
+  for (const tx of customer.transactions || []) {
+    const t = Number(tx.total || 0);
+    const p = Number(tx.paid || 0);
+    if (t > p) {
+      tx.paid = t;
+      tx.balance = 0;
+    }
+    if (tx.visitId) {
+      if (!visited.has(tx.visitId)) {
+        visited.add(tx.visitId);
+        cloud.queueOrderDeliver({ visitId: tx.visitId, customer, date: today });
+      }
+    } else {
+      hadUnlinked = true;
+    }
+  }
+  if (hadUnlinked || visited.size === 0) {
+    cloud.queueOrderDeliver({ customer, deliverAll: true, date: today });
+  }
+  await persistLocalAndSync();
+  renderAll();
+  showToast("تم التسليم وسداد حساب العميل بالكامل وإرساله للسيستم.");
 }
 
 function updateEditPaidPreview() {

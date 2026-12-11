@@ -481,6 +481,13 @@ function renderSelectedCustomer() {
   $("cust-stat-paid").textContent = formatMoney(totals.paid);
   $("cust-stat-balance").textContent = formatMoney(totals.balance);
 
+  const deliverCustBtn = $("btn-deliver-customer");
+  if (deliverCustBtn) {
+    deliverCustBtn.classList.toggle("hidden", !(totals.balance > 0));
+    deliverCustBtn.textContent = `✓ تم التسليم — سداد المتبقي (${formatMoney(totals.balance)} ج.م)`;
+    deliverCustBtn.onclick = totals.balance > 0 ? () => deliverCustomer(customer) : null;
+  }
+
   const renderMeasCards = (list) =>
     list
       .map(([key, label]) => {
@@ -535,6 +542,7 @@ function renderSelectedCustomer() {
           <td>${escapeHtml(op.note || "-")}</td>
           <td>${systemBadge(op.primaryTx)}</td>
           <td>
+            ${op.balance > 0 ? `<button class="btn btn-deliver btn-sm" data-deliver-op="${idx}">✓ تم التسليم</button>` : ""}
             <button class="btn btn-gold btn-sm" data-edit-paid="${idx}">تعديل المدفوع</button>
             <button class="btn btn-navy-outline btn-sm" data-open-op="${idx}">التفاصيل</button>
             ${op.txs.length === 1 && (!op.primaryTx.items || op.primaryTx.items.length <= 1) ? `<button class="btn btn-navy-outline btn-sm" data-edit-tx="${op.primaryTx.id}">تعديل</button>` : ""}
@@ -545,6 +553,12 @@ function renderSelectedCustomer() {
     })
     .join("");
 
+  tbody.querySelectorAll("[data-deliver-op]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      deliverOperation(customer, ops[Number(btn.dataset.deliverOp)]);
+    });
+  });
   tbody.querySelectorAll("[data-open-op]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -624,7 +638,7 @@ function renderGlobalTransactions() {
 
   const tbody = $("global-tx-tbody");
   if (rows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;color:#627084;">لا توجد معاملات مطابقة.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" style="text-align:center;color:#627084;">لا توجد معاملات مطابقة.</td></tr>`;
     return;
   }
 
@@ -642,10 +656,19 @@ function renderGlobalTransactions() {
         <td>${formatMoney(op.paid)}</td>
         <td><strong>${formatMoney(op.balance)}</strong></td>
         <td>${escapeHtml(op.note || "-")}</td>
+        <td>${op.balance > 0 ? `<button class="btn btn-deliver btn-sm" data-global-deliver="${idx}">✓ تم التسليم</button>` : `<span class="text-success">✓ خالص</span>`}</td>
       </tr>
     `
     )
     .join("");
+
+  tbody.querySelectorAll("[data-global-deliver]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const row = rows[Number(btn.dataset.globalDeliver)];
+      if (row) deliverOperation(row.customer, row.op);
+    });
+  });
 
   tbody.querySelectorAll("[data-jump-cust]").forEach((link) => {
     link.addEventListener("click", (e) => {
@@ -1041,16 +1064,98 @@ function openOperationDetailModal(customer, op) {
     <div class="op-items-list">${piecesHtml}</div>
     ${op.note ? `<p class="muted-text" style="margin-top:10px">ملاحظات العملية: ${escapeHtml(op.note)}</p>` : ""}
     <div class="modal-footer" style="margin-top:14px">
+      ${op.balance > 0 ? `<button type="button" id="btn-op-detail-deliver" class="btn btn-deliver">✓ تم التسليم — سداد المتبقي (${formatMoney(op.balance)} ج.م)</button>` : ""}
       <button type="button" id="btn-op-detail-paid" class="btn btn-gold">تعديل المدفوع</button>
       <button type="button" class="btn btn-ghost" data-close="modal-op-detail">إغلاق</button>
     </div>
   `;
   $("op-detail-body").querySelector("[data-close='modal-op-detail']").addEventListener("click", () => closeModal("modal-op-detail"));
+  const delBtn = $("btn-op-detail-deliver");
+  if (delBtn) {
+    delBtn.addEventListener("click", () => {
+      closeModal("modal-op-detail");
+      deliverOperation(customer, op);
+    });
+  }
   $("btn-op-detail-paid").addEventListener("click", () => {
     closeModal("modal-op-detail");
     openEditPaidModal(customer.id, op);
   });
   openModal("modal-op-detail");
+}
+
+async function deliverOperation(customer, op) {
+  if (!customer || !op || !(op.balance > 0)) return;
+  const ok = await confirmDialog(
+    "تأكيد التسليم والسداد",
+    `تأكيد تسليم «${op.title}» للعميل «${customer.name}» وسداد المتبقي (${formatMoney(op.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
+  );
+  if (!ok) return;
+  const today = todayIso();
+  const visited = new Set();
+  let hadUnlinked = false;
+  for (const t of op.txs) {
+    const updated = await api(`/api/transactions/${t.id}`, {
+      method: "PUT",
+      body: JSON.stringify({ ...t, paid: Number(t.total || 0) }),
+    });
+    const idx = customer.transactions.findIndex((x) => x.id === updated.id);
+    if (idx !== -1) customer.transactions[idx] = updated;
+    if (updated.visitId) {
+      if (!visited.has(updated.visitId)) {
+        visited.add(updated.visitId);
+        cloud.queueOrderDeliver({ visitId: updated.visitId, customer, date: today });
+      }
+    } else {
+      hadUnlinked = true;
+    }
+  }
+  if (hadUnlinked) {
+    cloud.queueOrderDeliver({ customer, deliverAll: true, date: today });
+  }
+  renderAll();
+  showToast("تم التسليم وسداد الحساب بالكامل وإرساله للسيستم.");
+  syncWithCloud(true);
+}
+
+async function deliverCustomer(customer) {
+  if (!customer) return;
+  const totals = getCustomerTotals(customer);
+  if (!(totals.balance > 0)) return;
+  const ok = await confirmDialog(
+    "تأكيد التسليم والسداد",
+    `تأكيد تسليم كل طلبات «${customer.name}» وسداد المتبقي (${formatMoney(totals.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
+  );
+  if (!ok) return;
+  const today = todayIso();
+  const visited = new Set();
+  let hadUnlinked = false;
+  for (const t of customer.transactions || []) {
+    const tot = Number(t.total || 0);
+    const paid = Number(t.paid || 0);
+    if (tot > paid) {
+      const updated = await api(`/api/transactions/${t.id}`, {
+        method: "PUT",
+        body: JSON.stringify({ ...t, paid: tot }),
+      });
+      const idx = customer.transactions.findIndex((x) => x.id === updated.id);
+      if (idx !== -1) customer.transactions[idx] = updated;
+    }
+    if (t.visitId) {
+      if (!visited.has(t.visitId)) {
+        visited.add(t.visitId);
+        cloud.queueOrderDeliver({ visitId: t.visitId, customer, date: today });
+      }
+    } else {
+      hadUnlinked = true;
+    }
+  }
+  if (hadUnlinked || visited.size === 0) {
+    cloud.queueOrderDeliver({ customer, deliverAll: true, date: today });
+  }
+  renderAll();
+  showToast("تم التسليم وسداد حساب العميل بالكامل وإرساله للسيستم.");
+  syncWithCloud(true);
 }
 
 function updateEditPaidPreview() {
