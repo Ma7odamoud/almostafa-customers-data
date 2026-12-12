@@ -505,3 +505,99 @@ test("7. fresh mobile install reconciles already-synced customer محمود تج
   assert.ok(normalized.seq < Cloud.SYS_ID_BASE, "seq must not be inflated by system order transaction IDs");
 });
 
+test("8. delivery button visibility across all 4 order states and balance === 0 delivery sync", async () => {
+  const { sandbox } = loadAllAndroidScripts();
+  const Cloud = sandbox.AlMostafaCloud;
+  const DB = sandbox.AlMostafaDB;
+
+  let savedState = null;
+  const customers = [
+    { id: 1, sysId: 10, name: "شريف عادل", phone: "", measurements: {}, transactions: [] },
+    { id: 2, sysId: 20, name: "محمود2000", phone: "", measurements: {}, transactions: [] },
+    {
+      id: 3,
+      sysId: 30,
+      name: "محمود تجربة",
+      phone: "",
+      measurements: {},
+      transactions: [{ id: 301, visitId: "v-39", date: "2026-12-12", item: "بدلة", total: 525, paid: 525, status: "PENDING" }],
+    },
+    { id: 4, sysId: 40, name: "عميل مستلم", phone: "", measurements: {}, transactions: [] },
+  ];
+
+  const cloud = Cloud.create({
+    device: "الموبايل",
+    isConfigured: async () => true,
+    loadState: async () => savedState,
+    saveState: async (st) => {
+      savedState = JSON.parse(JSON.stringify(st));
+    },
+    getCustomers: () => customers,
+    upsertCustomers: async (list) => {
+      for (const raw of list) {
+        const target = customers.find((c) => c.id === raw.id);
+        if (target) Object.assign(target, raw);
+      }
+    },
+    removeCustomers: async () => {},
+    run: async (reqs) =>
+      reqs.map((r) => {
+        if (r.name === "ping") return [{ ok: 1, schema_version: 13 }];
+        if (r.name === "customer_orders") {
+          return [
+            { id: 37, order_no: "T-000037", msg_id: "v-37", customer_id: 10, status: "PENDING", suit_price: 380000, paid: 200000, remaining: 180000, order_date: "2026-12-11" },
+            { id: 40, order_no: "T-000040", msg_id: "v-40", customer_id: 20, status: "PENDING", suit_price: 52500, paid: 52500, remaining: 0, order_date: "2026-12-12" },
+            { id: 39, order_no: "T-000039", msg_id: "v-39", customer_id: 30, status: "CANCELLED", suit_price: 52500, paid: 0, remaining: 0, order_date: "2026-12-12" },
+            { id: 41, order_no: "T-000041", msg_id: "v-41", customer_id: 40, status: "DELIVERED", suit_price: 100000, paid: 100000, remaining: 0, order_date: "2026-12-10" },
+          ];
+        }
+        return [];
+      }),
+    onChange: () => {},
+  });
+
+  await cloud.syncNow();
+
+  // Verify DB preserves status field on all transactions
+  const normalized = DB.validateAndNormalizeData({ seq: 500, customers });
+  const tx37 = normalized.customers[0].transactions[0];
+  const tx40 = normalized.customers[1].transactions[0];
+  const tx39 = normalized.customers[2].transactions[0];
+  const tx41 = normalized.customers[3].transactions[0];
+
+  assert.equal(tx37.status, "PENDING");
+  assert.equal(tx40.status, "PENDING");
+  assert.equal(tx40.total - tx40.paid, 0, "T-000040 has remaining === 0");
+  assert.equal(tx39.status, "CANCELLED");
+  assert.equal(tx41.status, "DELIVERED");
+
+  // Replicate app.js canDeliverOperation logic across all 4 states
+  const canDeliver = (tx) => {
+    const localSt = tx.status ? String(tx.status).toUpperCase() : "";
+    if (localSt === "DELIVERED" || localSt === "CANCELLED") return false;
+    const info = tx.visitId ? cloud.orderInfo(tx.visitId) : null;
+    const st = (info && info.status ? String(info.status).toUpperCase() : localSt) || null;
+    if (st === "DELIVERED" || st === "CANCELLED") return false;
+    if (st === "PENDING" || st === "IN_PROGRESS" || st === "COMPLETED") return true;
+    return Number(tx.total || 0) - Number(tx.paid || 0) > 0 || Boolean(tx.visitId || tx.sysOrderId);
+  };
+
+  assert.equal(canDeliver(tx37), true, "Pending order with remaining > 0 (T-000037) shows تم التسليم");
+  assert.equal(canDeliver(tx40), true, "Pending order with remaining === 0 (T-000040) shows تم التسليم");
+  assert.equal(canDeliver(tx39), false, "Cancelled order (T-000039) hides تم التسليم");
+  assert.equal(canDeliver(tx41), false, "Delivered order (T-000041) hides تم التسليم");
+
+  // Clicking تم التسليم on T-000040 (remaining === 0) queues ONLY order.deliver (zero payment msgs) and hides button immediately
+  tx40.status = "DELIVERED";
+  cloud.queueOrderDeliver({ visitId: tx40.visitId, customer: normalized.customers[1], date: "2026-12-12" });
+  assert.equal(canDeliver(tx40), false, "Button hides immediately after marking delivered");
+  const orderMsgs = savedState.outbox.filter((m) => m.kind.startsWith("order."));
+  assert.deepEqual(
+    orderMsgs.map((m) => m.kind),
+    ["order.deliver"],
+    "Only order.deliver is queued for paid-in-full order (no duplicate/zero payment)"
+  );
+  assert.equal(orderMsgs[0].payload.orderMsgId, "v-40");
+});
+
+
