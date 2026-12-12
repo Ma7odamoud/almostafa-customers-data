@@ -900,7 +900,12 @@
             dirty = true;
           }
           if (!hasPendingOrderAction(existing.visitId)) {
-            if (o.status === "CANCELLED") {
+            const nextStatus = o.status || "PENDING";
+            if (existing.status !== nextStatus) {
+              existing.status = nextStatus;
+              dirty = true;
+            }
+            if (nextStatus === "CANCELLED") {
               if (Number(existing.total || 0) !== 0 || Number(existing.paid || 0) !== 0) {
                 existing.total = 0;
                 existing.paid = 0;
@@ -934,6 +939,7 @@
             note: o.order_no ? `متزامن من السيستم (${o.order_no})` : "متزامن من السيستم",
             sysOrderId: orderId,
             orderNo: o.order_no || "",
+            status: o.status || "PENDING",
             updatedAt: now,
           };
           if (msgId) newTx.visitId = msgId;

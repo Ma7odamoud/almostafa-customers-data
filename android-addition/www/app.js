@@ -516,11 +516,17 @@ function renderSelectedCustomer() {
   $("cust-stat-balance").textContent = formatMoney(totals.balance);
   $("cust-stat-balance").classList.toggle("is-clear", totals.balance <= 0);
 
+  const ops = groupCustomerOperations(customer.transactions || []);
+  const deliverableOps = ops.filter((op) => canDeliverOperation(op));
   const deliverCustBtn = $("btn-deliver-customer");
   if (deliverCustBtn) {
-    deliverCustBtn.classList.toggle("hidden", !(totals.balance > 0));
-    deliverCustBtn.textContent = `✓ تم التسليم — سداد المتبقي (${formatMoney(totals.balance)} ج.م)`;
-    deliverCustBtn.onclick = totals.balance > 0 ? () => deliverCustomer(customer) : null;
+    const canDeliverAny = totals.balance > 0 || deliverableOps.length > 0;
+    deliverCustBtn.classList.toggle("hidden", !canDeliverAny);
+    deliverCustBtn.textContent =
+      totals.balance > 0
+        ? `✓ تم التسليم — سداد المتبقي (${formatMoney(totals.balance)} ج.م)`
+        : "✓ تم التسليم";
+    deliverCustBtn.onclick = canDeliverAny ? () => deliverCustomer(customer) : null;
   }
 
   const renderMeasCards = (list) =>
@@ -555,8 +561,6 @@ function renderSelectedCustomer() {
   $("detail-notes-wrap").classList.toggle("hidden", !combinedNotes);
   $("detail-notes").textContent = combinedNotes;
 
-  const ops = groupCustomerOperations(customer.transactions || []);
-
   const box = $("customer-tx-cards");
   if (ops.length === 0) {
     box.innerHTML = `<p class="empty-line">لسه مفيش طلبات للعميل ده.</p>`;
@@ -584,7 +588,7 @@ function renderSelectedCustomer() {
             <span>المتبقي<strong class="${op.balance > 0 ? "text-gold" : ""}">${formatMoney(op.balance)}</strong></span>
           </div>
           <div class="tx-card-actions">
-            ${op.balance > 0 ? `<button class="btn btn-deliver btn-sm" data-deliver-op="${idx}">✓ تم التسليم</button>` : ""}
+            ${canDeliverOperation(op) ? `<button class="btn btn-deliver btn-sm" data-deliver-op="${idx}">✓ تم التسليم</button>` : ""}
             <button class="btn btn-gold btn-sm" data-edit-paid="${idx}">${icon("edit")}<span>تعديل المدفوع</span></button>
             <button class="btn btn-navy-outline btn-sm" data-open-op="${idx}"><span>التفاصيل</span></button>
             ${op.txs.length === 1 && (!op.primaryTx.items || op.primaryTx.items.length <= 1) ? `<button class="btn btn-navy-outline btn-sm" data-edit-tx="${op.primaryTx.id}">${icon("edit")}<span>تعديل</span></button>` : ""}
@@ -695,7 +699,7 @@ function renderGlobalTransactions() {
           <span>المتبقي<strong class="${op.balance > 0 ? "text-gold" : ""}">${formatMoney(op.balance)}</strong></span>
         </div>
         ${
-          op.balance > 0
+          canDeliverOperation(op)
             ? `<div class="tx-card-actions">
                  <button class="btn btn-deliver btn-sm" data-global-deliver="${idx}">✓ تم التسليم</button>
                </div>`
@@ -974,6 +978,30 @@ function systemBadge(tx) {
   return `<span class="cf-badge ${info.tone}">${escapeHtml(info.label)}</span>`;
 }
 
+function operationStatus(op) {
+  if (!op) return null;
+  for (const tx of op.txs || []) {
+    const localSt = tx && tx.status ? String(tx.status).toUpperCase() : "";
+    if (localSt === "DELIVERED" || localSt === "CANCELLED") return localSt;
+  }
+  const primary = op.primaryTx || (op.txs && op.txs[0]) || null;
+  const info = primary && primary.visitId ? cloud.orderInfo(primary.visitId) : null;
+  if (info && info.status) return String(info.status).toUpperCase();
+  for (const tx of op.txs || []) {
+    if (tx && tx.status) return String(tx.status).toUpperCase();
+  }
+  return null;
+}
+
+function canDeliverOperation(op) {
+  if (!op) return false;
+  const status = operationStatus(op);
+  if (status === "DELIVERED" || status === "CANCELLED") return false;
+  if (status === "PENDING" || status === "IN_PROGRESS" || status === "COMPLETED") return true;
+  if (Number(op.balance || 0) > 0) return true;
+  return (op.txs || []).some((t) => Boolean(t && (t.visitId || t.sysOrderId)));
+}
+
 function renderSystemStatus() {
   const st = cloud.status();
   const line = $("system-status-line");
@@ -1065,7 +1093,7 @@ function openCustomerModal(customer = null) {
 function addOrderTransactions(customer, order, ts) {
   const visitId = cloud.newId();
   const tx = AlMostafaForms.orderToTransaction(order, visitId);
-  customer.transactions.push({ id: nextId(), ...tx, updatedAt: ts });
+  customer.transactions.push({ id: nextId(), ...tx, status: "PENDING", updatedAt: ts });
   if (order.dueDate) customer.deliveryDate = order.dueDate;
   customer.updatedAt = ts;
   return visitId;
@@ -1180,7 +1208,13 @@ function openOperationDetailModal(customer, op) {
     <div class="op-items-list">${piecesHtml}</div>
     ${op.note ? `<p class="muted-text" style="margin-top:10px">ملاحظات العملية: ${escapeHtml(op.note)}</p>` : ""}
     <div class="cf-actions" style="margin-top:14px;flex-wrap:wrap">
-      ${op.balance > 0 ? `<button type="button" id="btn-op-detail-deliver" class="btn btn-deliver" style="flex:1 1 100%">✓ تم التسليم — سداد المتبقي (${formatMoney(op.balance)} ج.م)</button>` : ""}
+      ${
+        canDeliverOperation(op)
+          ? `<button type="button" id="btn-op-detail-deliver" class="btn btn-deliver" style="flex:1 1 100%">${
+              op.balance > 0 ? `✓ تم التسليم — سداد المتبقي (${formatMoney(op.balance)} ج.م)` : "✓ تم التسليم"
+            }</button>`
+          : ""
+      }
       <button type="button" id="btn-op-detail-paid" class="btn btn-gold" style="flex:1">${icon("edit")}<span>تعديل المدفوع</span></button>
       <button type="button" class="btn btn-ghost" data-close="modal-op-detail">إغلاق</button>
     </div>
@@ -1201,11 +1235,14 @@ function openOperationDetailModal(customer, op) {
 }
 
 async function deliverOperation(customer, op) {
-  if (!customer || !op || !(op.balance > 0)) return;
+  if (!customer || !op || !canDeliverOperation(op)) return;
   const cust = state.db.customers.find((c) => c.id === customer.id) || customer;
+  const hasBalance = Number(op.balance || 0) > 0;
   const ok = await confirmDialog(
-    "تأكيد التسليم والسداد",
-    `تأكيد تسليم «${op.title}» للعميل «${cust.name}» وسداد المتبقي (${formatMoney(op.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
+    hasBalance ? "تأكيد التسليم والسداد" : "تأكيد التسليم",
+    hasBalance
+      ? `تأكيد تسليم «${op.title}» للعميل «${cust.name}» وسداد المتبقي (${formatMoney(op.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
+      : `تأكيد تسليم «${op.title}» للعميل «${cust.name}»؟ الحساب مدفوع بالكامل وهيتسجل في السيستم إنه تم التسليم.`
   );
   if (!ok) return;
   const ts = nowIso();
@@ -1216,8 +1253,13 @@ async function deliverOperation(customer, op) {
   const visited = new Set();
   let hadUnlinked = false;
   for (const tx of targets) {
-    tx.paid = Number(tx.total || 0);
-    tx.balance = 0;
+    const total = Number(tx.total || 0);
+    const paid = Number(tx.paid || 0);
+    if (total > paid) {
+      tx.paid = total;
+      tx.balance = 0;
+    }
+    tx.status = "DELIVERED";
     tx.updatedAt = ts;
     if (tx.visitId) {
       if (!visited.has(tx.visitId)) {
@@ -1234,17 +1276,21 @@ async function deliverOperation(customer, op) {
   }
   await persistLocalAndSync();
   renderAll();
-  showToast("تم التسليم وسداد الحساب بالكامل وإرساله للسيستم.");
+  showToast(hasBalance ? "تم التسليم وسداد الحساب بالكامل وإرساله للسيستم." : "تم التسليم وإرساله للسيستم.");
 }
 
 async function deliverCustomer(customer) {
   if (!customer) return;
   const cust = state.db.customers.find((c) => c.id === customer.id) || customer;
   const totals = getCustomerTotals(cust);
-  if (!(totals.balance > 0)) return;
+  const ops = groupCustomerOperations(cust.transactions || []).filter((op) => canDeliverOperation(op));
+  if (!(totals.balance > 0) && ops.length === 0) return;
+  const hasBalance = totals.balance > 0;
   const ok = await confirmDialog(
-    "تأكيد التسليم والسداد",
-    `تأكيد تسليم كل طلبات «${cust.name}» وسداد المتبقي (${formatMoney(totals.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
+    hasBalance ? "تأكيد التسليم والسداد" : "تأكيد التسليم",
+    hasBalance
+      ? `تأكيد تسليم كل طلبات «${cust.name}» وسداد المتبقي (${formatMoney(totals.balance)} ج.م) بالكامل؟ هيتسجل في السيستم إنه اتسلّم وخلص حسابه.`
+      : `تأكيد تسليم كل طلبات «${cust.name}»؟ الحساب مدفوع بالكامل وهيتسجل في السيستم إنه تم التسليم.`
   );
   if (!ok) return;
   const ts = nowIso();
@@ -1252,14 +1298,17 @@ async function deliverCustomer(customer) {
   const today = todayIso();
   const visited = new Set();
   let hadUnlinked = false;
+  const targetIds = new Set(ops.flatMap((op) => op.txs.map((t) => t.id)));
   for (const tx of cust.transactions || []) {
+    if (!targetIds.has(tx.id) && !(Number(tx.total || 0) > Number(tx.paid || 0))) continue;
     const t = Number(tx.total || 0);
     const p = Number(tx.paid || 0);
     if (t > p) {
       tx.paid = t;
       tx.balance = 0;
-      tx.updatedAt = ts;
     }
+    tx.status = "DELIVERED";
+    tx.updatedAt = ts;
     if (tx.visitId) {
       if (!visited.has(tx.visitId)) {
         visited.add(tx.visitId);
@@ -1275,7 +1324,7 @@ async function deliverCustomer(customer) {
   }
   await persistLocalAndSync();
   renderAll();
-  showToast("تم التسليم وسداد حساب العميل بالكامل وإرساله للسيستم.");
+  showToast(hasBalance ? "تم التسليم وسداد حساب العميل بالكامل وإرساله للسيستم." : "تم تسليم طلبات العميل وإرساله للسيستم.");
 }
 
 function updateEditPaidPreview() {

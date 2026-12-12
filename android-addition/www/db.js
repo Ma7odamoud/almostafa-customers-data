@@ -98,6 +98,8 @@ function orderLinkFields(tx) {
   if (Number.isInteger(tx.sysOrderId) && tx.sysOrderId > 0) out.sysOrderId = tx.sysOrderId;
   const orderNo = toStr(tx.orderNo || "").trim().slice(0, 40);
   if (orderNo) out.orderNo = orderNo;
+  const st = toStr(tx.status || "").trim().toUpperCase();
+  if (st === "PENDING" || st === "IN_PROGRESS" || st === "COMPLETED" || st === "DELIVERED" || st === "CANCELLED") out.status = st;
   if (Number.isInteger(tx.fabricId) && tx.fabricId > 0) out.fabricId = tx.fabricId;
   const src = toStr(tx.fabricSource || "").trim().toUpperCase();
   if (src === "STORE" || src === "CUSTOMER") out.fabricSource = src;

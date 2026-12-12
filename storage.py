@@ -180,6 +180,9 @@ def _order_link_fields(tx: dict[str, Any]) -> dict[str, Any]:
     order_no = _to_str(tx.get("orderNo", "")).strip()[:40]
     if order_no:
         out["orderNo"] = order_no
+    st = _to_str(tx.get("status", "")).strip().upper()
+    if st in ("PENDING", "IN_PROGRESS", "COMPLETED", "DELIVERED", "CANCELLED"):
+        out["status"] = st
     fabric_id = tx.get("fabricId")
     if isinstance(fabric_id, int) and not isinstance(fabric_id, bool) and fabric_id > 0:
         out["fabricId"] = fabric_id
