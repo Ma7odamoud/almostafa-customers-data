@@ -912,7 +912,39 @@ const cloud = AlMostafaCloud.create({
         target = { id: raw.id, createdAt: raw.createdAt || todayIso(), deliveryDate: "", transactions: [] };
         state.db.customers.push(target);
       }
-      Object.assign(target, cleanCustomerFields(raw));
+      const cleaned = cleanCustomerFields(raw);
+      // عمرنا ما نمسح مقاس أو ملاحظة موجودة بقيمة فاضية
+      if (target.measurements) {
+        for (const [k] of MEASUREMENT_LABELS) {
+          if (!cleaned.measurements[k] && target.measurements[k]) {
+            cleaned.measurements[k] = target.measurements[k];
+          }
+        }
+      }
+      for (const fk of ["notes", "jacketNotes", "trouserNotes", "jacketTailor", "trouserTailor", "shirtTailor"]) {
+        if (!cleaned[fk] && target[fk]) cleaned[fk] = target[fk];
+      }
+      Object.assign(target, cleaned);
+      if (Array.isArray(raw.transactions)) {
+        target.transactions = Array.isArray(target.transactions) ? target.transactions : [];
+        for (const rtx of raw.transactions) {
+          if (!rtx || !Number.isInteger(rtx.id) || rtx.id <= 0) continue;
+          const rVisit = rtx.visitId ? String(rtx.visitId).toLowerCase() : "";
+          const rSys = Number.isInteger(rtx.sysOrderId) && rtx.sysOrderId > 0 ? rtx.sysOrderId : null;
+          const existing = target.transactions.find(
+            (t) =>
+              t.id === rtx.id ||
+              (rSys && Number(t.sysOrderId) === rSys) ||
+              (rVisit && t.visitId && String(t.visitId).toLowerCase() === rVisit)
+          );
+          if (!existing) {
+            target.transactions.push({ ...rtx });
+          } else {
+            const keepId = existing.id;
+            Object.assign(existing, rtx, { id: keepId });
+          }
+        }
+      }
       if (raw.sysId) target.sysId = raw.sysId;
       if (raw.sysUid) target.sysUid = raw.sysUid;
       if (raw.sysId === null) target.sysId = null;

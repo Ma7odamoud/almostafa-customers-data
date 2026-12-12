@@ -174,6 +174,12 @@ def _order_link_fields(tx: dict[str, Any]) -> dict[str, Any]:
     visit = _to_str(tx.get("visitId", "")).strip().lower()
     if visit and len(visit) <= 40:
         out["visitId"] = visit
+    sys_order_id = tx.get("sysOrderId")
+    if isinstance(sys_order_id, int) and not isinstance(sys_order_id, bool) and sys_order_id > 0:
+        out["sysOrderId"] = sys_order_id
+    order_no = _to_str(tx.get("orderNo", "")).strip()[:40]
+    if order_no:
+        out["orderNo"] = order_no
     fabric_id = tx.get("fabricId")
     if isinstance(fabric_id, int) and not isinstance(fabric_id, bool) and fabric_id > 0:
         out["fabricId"] = fabric_id
@@ -265,7 +271,8 @@ def validate_and_normalize_data(raw: Any) -> dict[str, Any]:
             if tid in seen_tx_ids:
                 raise ValidationError(f"يوجد تكرار في معرّف المعاملة ({tid}) للعميل «{name}».")
             seen_tx_ids.add(tid)
-            max_id = max(max_id, tid)
+            if tid < SYSTEM_ID_BASE:
+                max_id = max(max_id, tid)
 
             tx_date = _to_str(tx.get("date", date.today().isoformat())).strip() or date.today().isoformat()
             item = _clean_item(tx.get("item", "أخرى"))
@@ -597,7 +604,57 @@ class LocalDataStore:
                     }
                     self._data["customers"].append(target)
                     by_id[cid] = target
+                # عمرنا ما نمسح مقاس أو ملاحظة موجودة بقيمة فاضية
+                prev_meas = target.get("measurements") if isinstance(target.get("measurements"), dict) else {}
+                for k in MEASUREMENT_KEYS:
+                    if not fields["measurements"].get(k) and prev_meas.get(k):
+                        fields["measurements"][k] = _to_str(prev_meas[k]).strip()
+                for fk in ("notes", "jacketNotes", "trouserNotes", "jacketTailor", "trouserTailor", "shirtTailor"):
+                    if not fields.get(fk) and target.get(fk):
+                        fields[fk] = target[fk]
                 target.update(fields)
+                # دمج المعاملات المتزامنة من السيستم (أو بعد دمج عميل مكرر) بدون مسح أي معاملة محلية
+                if isinstance(raw.get("transactions"), list):
+                    existing_txs = target.get("transactions") if isinstance(target.get("transactions"), list) else []
+                    merged_txs = list(existing_txs)
+                    for rtx in raw["transactions"]:
+                        if not isinstance(rtx, dict):
+                            continue
+                        tid = rtx.get("id")
+                        if isinstance(tid, bool) or not isinstance(tid, int) or tid <= 0:
+                            continue
+                        clean_tx = {
+                            "id": tid,
+                            "date": _to_str(rtx.get("date", "")).strip() or date.today().isoformat(),
+                            "item": _clean_item(rtx.get("item", "أخرى")),
+                            "fabric": _to_str(rtx.get("fabric", "")).strip(),
+                            "meters": _to_str(rtx.get("meters", "")).strip(),
+                            "total": _to_number(rtx.get("total", 0), "الإجمالي"),
+                            "paid": _to_number(rtx.get("paid", 0), "المدفوع"),
+                            "note": _to_str(rtx.get("note", "")),
+                            **_order_link_fields(rtx),
+                        }
+                        if rtx.get("updatedAt"):
+                            clean_tx["updatedAt"] = _to_str(rtx["updatedAt"])
+                        r_visit = clean_tx.get("visitId")
+                        r_sys = clean_tx.get("sysOrderId")
+                        match_idx = None
+                        for idx_tx, cur_tx in enumerate(merged_txs):
+                            if cur_tx.get("id") == tid:
+                                match_idx = idx_tx
+                                break
+                            if r_sys and cur_tx.get("sysOrderId") == r_sys:
+                                match_idx = idx_tx
+                                break
+                            if r_visit and _to_str(cur_tx.get("visitId", "")).strip().lower() == r_visit:
+                                match_idx = idx_tx
+                                break
+                        if match_idx is None:
+                            merged_txs.append(clean_tx)
+                        else:
+                            cur_tx = merged_txs[match_idx]
+                            merged_txs[match_idx] = {**cur_tx, **clean_tx, "id": cur_tx["id"]}
+                    target["transactions"] = merged_txs
                 # اتفك من السيستم (العميل اتمسح أو اتدمج هناك وعليه معاملات هنا)
                 if "sysId" in raw and raw.get("sysId") is None:
                     target.pop("sysId", None)

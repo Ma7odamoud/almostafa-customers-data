@@ -299,3 +299,209 @@ test("5. Google Drive two-way merge preserves tailoring fee settings and deliver
   assert.equal(merged.settings.tailoringProducts.length, 3, "newer tailor fee settings win across Drive merge");
   assert.equal(merged.settings.tailoringProducts[0].fee, 700);
 });
+
+test("6. mobile-created customer + measurements + order T-000039 stays intact after bidirectional push/pull sync (no duplicates)", async () => {
+  const { sandbox } = loadAllAndroidScripts();
+  const Cloud = sandbox.AlMostafaCloud;
+  const Forms = sandbox.AlMostafaForms;
+  const DB = sandbox.AlMostafaDB;
+
+  let savedState = null;
+  const localAppId = 1765497600000123;
+  const visitId = "11111111-2222-4333-8444-555555555555";
+  const order = {
+    orderDate: "2026-12-12",
+    dueDate: "2026-12-12",
+    notes: "",
+    deposit: 525,
+    items: [{ itemType: "بدلة", fabricSource: "CUSTOMER", fabricId: null, fabricName: "", meters: "3", price: 525, tailorFee: 525, notes: "" }],
+  };
+  const tx = { id: 1765497600000124, ...Forms.orderToTransaction(order, visitId) };
+  const customers = [
+    {
+      id: localAppId,
+      name: "محمود تجربة",
+      phone: "",
+      notes: "",
+      measurements: { chest: "104", waist: "92" },
+      transactions: [tx],
+    },
+    // Simulate a stray duplicate customer previously pulled with synthetic ID and empty transactions
+    {
+      id: Cloud.SYS_ID_BASE + 99,
+      sysId: 99,
+      sysUid: "aaaa-bbbb-cccc",
+      name: "محمود تجربة",
+      phone: "",
+      notes: "",
+      measurements: {},
+      transactions: [],
+    },
+  ];
+
+  const cloud = Cloud.create({
+    device: "الموبايل",
+    isConfigured: async () => true,
+    loadState: async () => savedState,
+    saveState: async (st) => {
+      savedState = JSON.parse(JSON.stringify(st));
+    },
+    getCustomers: () => customers,
+    upsertCustomers: async (list) => {
+      for (const raw of list) {
+        let target = customers.find((c) => c.id === raw.id);
+        if (!target) {
+          target = { id: raw.id, transactions: [], measurements: {} };
+          customers.push(target);
+        }
+        Object.assign(target, raw);
+      }
+    },
+    removeCustomers: async (ids) => {
+      const gone = new Set(ids);
+      for (let i = customers.length - 1; i >= 0; i--) {
+        if (gone.has(customers[i].id)) customers.splice(i, 1);
+      }
+    },
+    run: async (reqs) =>
+      reqs.map((r) => {
+        if (r.name === "ping") return [{ ok: 1, schema_version: 13 }];
+        if (r.name === "send") return [{ msg_id: r.params.msgId, state: "NEW" }];
+        if (r.name === "results") return [];
+        if (r.name === "orders") return [];
+        if (r.name === "customers") {
+          // Server returns app_id as a string (testing type coercion) and empty measurements
+          return [
+            {
+              id: 99,
+              uid: "AAAA-BBBB-CCCC",
+              app_id: String(localAppId),
+              name: "محمود تجربة",
+              phone: "",
+              notes: "",
+              measurements: null,
+              rv: "0x0000000000000010",
+            },
+          ];
+        }
+        if (r.name === "customer_orders") {
+          return [
+            {
+              id: 39,
+              order_no: "T-000039",
+              msg_id: visitId,
+              customer_id: 99,
+              status: "PENDING",
+              suit_price: 52500,
+              paid: 52500,
+              remaining: 0,
+              order_date: "2026-12-12",
+            },
+          ];
+        }
+        return [];
+      }),
+    onChange: () => {},
+  });
+
+  await cloud.syncNow();
+  assert.equal(customers.length, 1, "duplicate synthetic customer must be absorbed with zero duplicates");
+  assert.equal(customers[0].id, localAppId);
+  assert.equal(customers[0].sysId, 99);
+  assert.equal(customers[0].measurements.chest, "104", "local measurements preserved");
+  assert.equal(customers[0].measurements.waist, "92", "local measurements preserved");
+  assert.equal(customers[0].transactions.length, 1, "order T-000039 not duplicated");
+  assert.equal(customers[0].transactions[0].total, 525);
+  assert.equal(customers[0].transactions[0].paid, 525);
+  assert.equal(customers[0].transactions[0].sysOrderId, 39);
+  assert.equal(customers[0].transactions[0].orderNo, "T-000039");
+
+  // Validate DB normalization keeps sysOrderId, orderNo, and doesn't inflate seq
+  const normalized = DB.validateAndNormalizeData({ seq: 100, customers });
+  assert.equal(normalized.customers[0].transactions[0].sysOrderId, 39);
+  assert.equal(normalized.customers[0].transactions[0].orderNo, "T-000039");
+});
+
+test("7. fresh mobile install reconciles already-synced customer محمود تجربة and order T-000039 from SQL Server", async () => {
+  const { sandbox } = loadAllAndroidScripts();
+  const Cloud = sandbox.AlMostafaCloud;
+  const DB = sandbox.AlMostafaDB;
+
+  let savedState = null;
+  const customers = [];
+  const visitId = "11111111-2222-4333-8444-555555555555";
+
+  const cloud = Cloud.create({
+    device: "الموبايل",
+    isConfigured: async () => true,
+    loadState: async () => savedState,
+    saveState: async (st) => {
+      savedState = JSON.parse(JSON.stringify(st));
+    },
+    getCustomers: () => customers,
+    upsertCustomers: async (list) => {
+      for (const raw of list) {
+        let target = customers.find((c) => c.id === raw.id);
+        if (!target) {
+          target = { id: raw.id, transactions: [], measurements: {} };
+          customers.push(target);
+        }
+        Object.assign(target, raw);
+      }
+    },
+    removeCustomers: async () => {},
+    run: async (reqs) =>
+      reqs.map((r) => {
+        if (r.name === "ping") return [{ ok: 1, schema_version: 13 }];
+        if (r.name === "customers") {
+          return [
+            {
+              id: 99,
+              uid: "aaaa-bbbb-cccc",
+              app_id: null,
+              name: "محمود تجربة",
+              phone: "",
+              notes: "",
+              measurements: JSON.stringify({ chest: "104", waist: "92" }),
+              rv: "0x0000000000000010",
+            },
+          ];
+        }
+        if (r.name === "customer_orders") {
+          return [
+            {
+              id: 39,
+              order_no: "T-000039",
+              msg_id: visitId,
+              customer_id: 99,
+              status: "PENDING",
+              suit_price: 52500,
+              paid: 52500,
+              remaining: 0,
+              order_date: "2026-12-12",
+            },
+          ];
+        }
+        return [];
+      }),
+    onChange: () => {},
+  });
+
+  await cloud.syncNow();
+  assert.equal(customers.length, 1);
+  assert.equal(customers[0].name, "محمود تجربة");
+  assert.equal(customers[0].measurements.chest, "104");
+  assert.equal(customers[0].transactions.length, 1, "already-synced order T-000039 must appear in customer profile");
+  assert.equal(customers[0].transactions[0].total, 525);
+  assert.equal(customers[0].transactions[0].paid, 525);
+  assert.equal(customers[0].transactions[0].orderNo, "T-000039");
+
+  // Running sync a second time must be idempotent (no duplicate orders)
+  await cloud.syncNow();
+  assert.equal(customers[0].transactions.length, 1, "repeated sync must not duplicate reconciled orders");
+
+  // seq must stay below SYSTEM_ID_BASE even with deterministic system order tx IDs
+  const normalized = DB.validateAndNormalizeData({ seq: 5, customers });
+  assert.ok(normalized.seq < Cloud.SYS_ID_BASE, "seq must not be inflated by system order transaction IDs");
+});
+
