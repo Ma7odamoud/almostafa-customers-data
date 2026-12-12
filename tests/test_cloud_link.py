@@ -43,7 +43,7 @@ class SharedFilesTests(unittest.TestCase):
         sql = json.loads((ROOT / "web" / "cloud_sql.json").read_text(encoding="utf-8"))
         self.assertEqual(
             set(k for k in sql if not k.startswith("_")),
-            {"ping", "send", "results", "orders", "fabrics", "fabrics_v2", "customers", "deleted", "sales", "expense_categories", "expenses"},
+            {"ping", "send", "results", "orders", "customer_orders", "fabrics", "fabrics_v2", "customers", "deleted", "sales", "expense_categories", "expenses"},
         )
         for name, text in sql.items():
             if name.startswith("_"):

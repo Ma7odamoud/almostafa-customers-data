@@ -549,6 +549,7 @@
       }
       reqs.push({ name: "customers", params: { mark: st.mark || EMPTY_MARK } });
       reqs.push({ name: "deleted", params: { mark: st.delMark || EMPTY_MARK } });
+      reqs.push({ name: "customer_orders" });
 
       let res;
       try {
@@ -589,13 +590,13 @@
         st.results[id] = { state: r.state, kind: r.kind, result, error: r.error || null, at: new Date().toISOString() };
         delete st.watch[id];
         if (r.state === "DONE" && r.kind !== "customer.delete" && result && result.customerId && w && w.appId) {
-          links.push({ appId: w.appId, customerId: result.customerId, uid: result.uid || null });
+          links.push({ appId: Number(w.appId), customerId: Number(result.customerId), uid: result.uid ? String(result.uid).toLowerCase() : null });
         }
         if (r.state === "DONE" && (r.kind === "customer.save" || r.kind === "customer.delete" || r.kind === "order.setPaid" || r.kind === "order.deliver" || r.kind === "sale.reverse")) delete st.results[id]; // مش محتاجينها تاني
       }
       // 3) حالة الطلبات في السيستم
       for (const o of res[i++] || []) {
-        st.orders[String(o.msg_id).toLowerCase()] = { id: o.id, orderNo: o.order_no, status: o.status, paid: o.paid, remaining: o.remaining };
+        st.orders[String(o.msg_id).toLowerCase()] = { id: Number(o.id), orderNo: o.order_no, status: o.status, paid: Number(o.paid || 0), remaining: Number(o.remaining || 0) };
       }
       // 4) الأقمشة
       const fab = res[i++] || [];
@@ -690,6 +691,9 @@
       const gone = res[i++] || [];
       await removeDeleted(gone);
       if (gone.length) st.delMark = gone[gone.length - 1].rv;
+      // 6b) طلبات التفصيل من السيستم: تربط وتحدّث معاملات كل عميل في التطبيق عشان ما تضيعش بعد التثبيت أو المزامنة
+      const customerOrders = res[i++] || [];
+      await mergeOrders(customerOrders);
       const more = rows.length >= 500 || gone.length >= 500;
       // 7) أول مرة: كل عملاء التطبيق يتبعتوا للسيستم
       if (!st.initialPushDone && !more) {
@@ -707,20 +711,45 @@
       return { sent: sending.length, customers: rows.length };
     }
 
+    /** دمج بيانات ومعاملات نسخة مكررة من نفس العميل داخل النسخة الأساسية من غير ما يضيع أي مقاس أو طلب. */
+    function absorbDuplicate(primary, dup) {
+      if (!primary || !dup || primary === dup) return;
+      const mergedMeas = { ...parseMeasurements(null), ...(primary.measurements || {}) };
+      for (const k of MEASUREMENT_KEYS) {
+        if (!mergedMeas[k] && dup.measurements && dup.measurements[k]) mergedMeas[k] = String(dup.measurements[k]);
+      }
+      primary.measurements = mergedMeas;
+      for (const fk of ["phone", "notes", "jacketNotes", "trouserNotes", "jacketTailor", "trouserTailor", "shirtTailor"]) {
+        if (!primary[fk] && dup[fk]) primary[fk] = dup[fk];
+      }
+      primary.transactions = Array.isArray(primary.transactions) ? primary.transactions : [];
+      for (const tx of dup.transactions || []) {
+        const vId = tx.visitId ? String(tx.visitId).toLowerCase() : "";
+        const sId = Number(tx.sysOrderId || 0) || null;
+        const exists = primary.transactions.some(
+          (t) =>
+            t.id === tx.id ||
+            (sId && Number(t.sysOrderId) === sId) ||
+            (vId && t.visitId && String(t.visitId).toLowerCase() === vId)
+        );
+        if (!exists) primary.transactions.push({ ...tx });
+      }
+    }
+
     /** عملاء السيستم يدخلوا التطبيق، أو يتربطوا بعميل موجود بنفس الرقم. */
     async function mergeCustomers(rows, links) {
       const local = (adapter.getCustomers() || []).slice();
-      const byId = new Map(local.map((c) => [c.id, c]));
+      const byId = new Map(local.map((c) => [Number(c.id), c]));
       const changedList = new Map();
       const pendingFor = (appId) =>
-        st.outbox.some((m) => m.payload && (m.payload.appId === appId || (m.payload.customer && m.payload.customer.appId === appId)));
+        st.outbox.some((m) => m.payload && (Number(m.payload.appId) === Number(appId) || (m.payload.customer && Number(m.payload.customer.appId) === Number(appId))));
 
       // نتايج الرسايل: عميل التطبيق اتسجل في السيستم برقم كذا
       for (const l of links) {
-        const c = byId.get(l.appId);
+        const c = byId.get(Number(l.appId));
         if (!c) continue;
-        if (c.sysId !== l.customerId || (l.uid && c.sysUid !== l.uid)) {
-          c.sysId = l.customerId;
+        if (Number(c.sysId) !== Number(l.customerId) || (l.uid && c.sysUid !== l.uid)) {
+          c.sysId = Number(l.customerId);
           if (l.uid) c.sysUid = l.uid;
           changedList.set(c.id, c);
         }
@@ -728,23 +757,25 @@
 
       const dropped = [];
       for (const r of rows) {
+        const sysId = Number(r.id);
+        const appId = r.app_id != null && Number(r.app_id) > 0 ? Number(r.app_id) : null;
         const uid = String(r.uid || "").toLowerCase();
+        const byApp = appId ? byId.get(appId) || null : null;
         const byUid = local.find((x) => x.sysUid === uid && !dropped.includes(x.id)) || null;
+        const bySys = local.find((x) => Number(x.sysId) === sysId && !dropped.includes(x.id)) || null;
+        const bySynthetic = byId.get(SYS_ID_BASE + sysId) || null;
         // عميل التطبيق نفسه أولى (بعد الدمج في السيستم، العميل اللي فضل بياخد رقم التطبيق)
-        let c = (r.app_id && byId.get(r.app_id)) || byUid;
-        if (byUid && c !== byUid) {
-          // نسخة تانية من نفس العميل كانت جاية من السيستم: تتشال لو مفيهاش معاملات، أو تتفك من السيستم
-          if (!(byUid.transactions || []).length) dropped.push(byUid.id);
-          else {
-            byUid.sysId = null;
-            byUid.sysUid = null;
-            changedList.set(byUid.id, byUid);
+        let c = byApp || byUid || bySys || bySynthetic;
+        // لو في نسخة مكررة تانية لنفس العميل، ندمج مقاساتها ومعاملاتها في النسخة الأساسية قبل ما نشيلها
+        for (const dup of [byUid, bySys, bySynthetic]) {
+          if (dup && dup !== c && !dropped.includes(dup.id)) {
+            absorbDuplicate(c, dup);
+            dropped.push(dup.id);
           }
         }
-        if (!c) c = byId.get(SYS_ID_BASE + r.id) || null;
         let linkedByPhone = false;
         if (!c && phoneKey(r.phone)) {
-          c = local.find((x) => !x.sysUid && phoneKey(x.phone) === phoneKey(r.phone)) || null;
+          c = local.find((x) => !x.sysUid && !dropped.includes(x.id) && phoneKey(x.phone) === phoneKey(r.phone)) || null;
           linkedByPhone = !!c;
         }
         if (!c && nameKey(r.name)) {
@@ -765,13 +796,13 @@
         };
         if (!c) {
           // عميل اتعمل على جهاز تاني بالتطبيق بياخد نفس رقمه هناك، فمزامنة درايف مش هتكرره
-          c = Object.assign({ id: r.app_id || SYS_ID_BASE + r.id, createdAt: todayIso(), deliveryDate: "", transactions: [] }, fields, { sysId: r.id, sysUid: uid });
+          c = Object.assign({ id: appId || SYS_ID_BASE + sysId, createdAt: todayIso(), deliveryDate: "", transactions: [] }, fields, { sysId, sysUid: uid });
           local.push(c);
-          byId.set(c.id, c);
+          byId.set(Number(c.id), c);
           changedList.set(c.id, c);
           continue;
         }
-        c.sysId = r.id;
+        c.sysId = sysId;
         c.sysUid = uid;
         if (!pendingFor(c.id) && !linkedByPhone) {
           // التعديل اللي في السيستم هو الأحدث، لكن عمرنا ما نمسح مقاس أو ملاحظة موجودة على الموبايل بقيمة فاضية
@@ -794,6 +825,124 @@
       for (const id of dropped) changedList.delete(id);
       if (changedList.size) await adapter.upsertCustomers([...changedList.values()]);
       if (dropped.length) await adapter.removeCustomers(dropped);
+    }
+
+    /** طلبات التفصيل في السيستم تتطابق وتظهر في ملف العميل على الموبايل (حتى لو اتعملت من السيستم أو قبل إعادة تثبيت التطبيق). */
+    async function mergeOrders(orderRows) {
+      if (!Array.isArray(orderRows) || !orderRows.length) return;
+      const local = (adapter.getCustomers() || []).slice();
+      const bySysId = new Map();
+      for (const c of local) {
+        if (c.sysId != null && Number(c.sysId) > 0) bySysId.set(Number(c.sysId), c);
+        if (Number(c.id) >= SYS_ID_BASE) {
+          const derived = Number(c.id) - SYS_ID_BASE;
+          if (derived > 0 && !bySysId.has(derived)) bySysId.set(derived, c);
+        }
+      }
+      const hasPendingOrderAction = (visitId) => {
+        if (!visitId) return false;
+        const vid = String(visitId).toLowerCase();
+        if (
+          st.outbox.some(
+            (m) =>
+              (m.kind === "order.setPaid" || m.kind === "order.payment" || m.kind === "order.deliver") &&
+              m.payload &&
+              String(m.payload.orderMsgId || "").toLowerCase() === vid
+          )
+        ) {
+          return true;
+        }
+        return Object.values(st.watch || {}).some(
+          (w) => w && (w.kind === "order.setPaid" || w.kind === "order.payment" || w.kind === "order.deliver")
+        );
+      };
+
+      const changedList = new Map();
+      const now = new Date().toISOString();
+      for (const o of orderRows) {
+        const orderId = Number(o.id);
+        const custSysId = Number(o.customer_id);
+        if (!(orderId > 0) || !(custSysId > 0)) continue;
+        const msgId = o.msg_id ? String(o.msg_id).toLowerCase() : "";
+        const totalEgp = Math.round(Number(o.suit_price || 0)) / 100;
+        const paidEgp = Math.round(Number(o.paid || 0)) / 100;
+        const remEgp = Math.round(Number(o.remaining || 0)) / 100;
+        if (msgId) {
+          st.orders[msgId] = {
+            id: orderId,
+            orderNo: o.order_no || "",
+            status: o.status || "PENDING",
+            paid: Number(o.paid || 0),
+            remaining: Number(o.remaining || 0),
+          };
+        }
+        const c = bySysId.get(custSysId);
+        if (!c) continue;
+        c.transactions = Array.isArray(c.transactions) ? c.transactions : [];
+        const existing = c.transactions.find(
+          (t) =>
+            Number(t.sysOrderId) === orderId ||
+            t.id === SYS_ID_BASE + orderId ||
+            (msgId && t.visitId && String(t.visitId).toLowerCase() === msgId)
+        );
+        if (existing) {
+          let dirty = false;
+          if (Number(existing.sysOrderId) !== orderId) {
+            existing.sysOrderId = orderId;
+            dirty = true;
+          }
+          if (o.order_no && existing.orderNo !== o.order_no) {
+            existing.orderNo = o.order_no;
+            dirty = true;
+          }
+          if (msgId && !existing.visitId) {
+            existing.visitId = msgId;
+            dirty = true;
+          }
+          if (!hasPendingOrderAction(existing.visitId)) {
+            if (o.status === "CANCELLED") {
+              if (Number(existing.total || 0) !== 0 || Number(existing.paid || 0) !== 0) {
+                existing.total = 0;
+                existing.paid = 0;
+                dirty = true;
+              }
+            } else {
+              if (Math.abs(Number(existing.paid || 0) - paidEgp) > 0.001) {
+                existing.paid = paidEgp;
+                dirty = true;
+              }
+              if (!(Number(existing.total || 0) > 0) && totalEgp > 0) {
+                existing.total = totalEgp;
+                dirty = true;
+              }
+            }
+          }
+          if (dirty) {
+            existing.updatedAt = now;
+            changedList.set(c.id, c);
+          }
+        } else {
+          if (o.status === "CANCELLED") continue;
+          const newTx = {
+            id: SYS_ID_BASE + orderId,
+            date: o.order_date || todayIso(),
+            item: o.order_no ? `طلب تفصيل ${o.order_no}` : "طلب تفصيل",
+            fabric: "",
+            meters: "",
+            total: totalEgp,
+            paid: paidEgp,
+            note: o.order_no ? `متزامن من السيستم (${o.order_no})` : "متزامن من السيستم",
+            sysOrderId: orderId,
+            orderNo: o.order_no || "",
+            updatedAt: now,
+          };
+          if (msgId) newTx.visitId = msgId;
+          c.transactions.push(newTx);
+          changedList.set(c.id, c);
+        }
+        void remEgp;
+      }
+      if (changedList.size) await adapter.upsertCustomers([...changedList.values()]);
     }
 
     /** عميل اتمسح من السيستم (أو اتدمج في عميل تاني): يتمسح من التطبيق، إلا لو عليه معاملات في التطبيق فيتفك من السيستم بس. */

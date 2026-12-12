@@ -95,6 +95,9 @@ function orderLinkFields(tx) {
   const out = {};
   const visit = toStr(tx.visitId || "").trim().toLowerCase();
   if (visit && visit.length <= 40) out.visitId = visit;
+  if (Number.isInteger(tx.sysOrderId) && tx.sysOrderId > 0) out.sysOrderId = tx.sysOrderId;
+  const orderNo = toStr(tx.orderNo || "").trim().slice(0, 40);
+  if (orderNo) out.orderNo = orderNo;
   if (Number.isInteger(tx.fabricId) && tx.fabricId > 0) out.fabricId = tx.fabricId;
   const src = toStr(tx.fabricSource || "").trim().toUpperCase();
   if (src === "STORE" || src === "CUSTOMER") out.fabricSource = src;
@@ -222,7 +225,7 @@ function validateAndNormalizeData(raw) {
         throw new Error(`تكرار في معرّف المعاملة (${tx.id}).`);
       }
       seenTx.add(tx.id);
-      maxId = Math.max(maxId, tx.id);
+      if (tx.id < SYSTEM_ID_BASE) maxId = Math.max(maxId, tx.id);
 
       const txObj = {
         id: tx.id,
