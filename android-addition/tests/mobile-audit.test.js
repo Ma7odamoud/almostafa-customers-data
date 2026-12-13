@@ -773,6 +773,118 @@ test("10. cleans up already-doubled mobile orders (5600 -> 2800) and links unlin
   assert.equal(customers[1].transactions.length, 1);
 });
 
+test("11. desktop price edits (3800 -> 3600) sync to mobile for شريف عادل T-000037 & T-000035 and queueOrderUpdate sends per-suit edits", async () => {
+  const { sandbox } = loadAllAndroidScripts();
+  const Cloud = sandbox.AlMostafaCloud;
+
+  let savedState = null;
+  const customers = [
+    {
+      id: 201,
+      sysId: 77,
+      sysUid: "sharif-uid-77",
+      name: "شريف عادل",
+      phone: "01122834970",
+      measurements: {},
+      transactions: [
+        {
+          id: 7001,
+          visitId: "v-37",
+          sysOrderId: 37,
+          orderNo: "T-000037",
+          date: "2026-12-11",
+          item: "بدلة",
+          total: 3800,
+          paid: 2000,
+          status: "PENDING",
+          items: [{ itemType: "بدلة", price: 3800, tailorFee: 650 }],
+        },
+        {
+          id: 7002,
+          visitId: "v-35",
+          sysOrderId: 35,
+          orderNo: "T-000035",
+          date: "2026-12-10",
+          item: "بدلة",
+          total: 3800,
+          paid: 3600,
+          status: "DELIVERED",
+          items: [{ itemType: "بدلة", price: 3800, tailorFee: 650 }],
+        },
+      ],
+    },
+  ];
+
+  const cloud = Cloud.create({
+    device: "الموبايل",
+    isConfigured: async () => true,
+    loadState: async () => savedState,
+    saveState: async (st) => {
+      savedState = JSON.parse(JSON.stringify(st));
+    },
+    getCustomers: () => customers,
+    upsertCustomers: async (list) => {
+      for (const raw of list) {
+        const target = customers.find((c) => c.id === raw.id);
+        if (target) Object.assign(target, raw);
+      }
+    },
+    removeCustomers: async () => {},
+    run: async (reqs) =>
+      reqs.map((r) => {
+        if (r.name === "ping") return [{ ok: 1, schema_version: 13 }];
+        if (r.name === "customer_orders") {
+          return [
+            // T-000037 edited on desktop from 3800 -> 3600, paid 2000, remaining 1600
+            { id: 37, order_no: "T-000037", msg_id: "v-37", customer_id: 77, status: "PENDING", suit_price: 360000, paid: 200000, remaining: 160000, order_date: "2026-12-11" },
+            // T-000035 delivered with effective price 3600 (even if suit_price was 3800 before adjustment!), paid 3600, remaining 0
+            { id: 35, order_no: "T-000035", msg_id: "v-35", customer_id: 77, status: "DELIVERED", suit_price: 380000, paid: 360000, remaining: 0, order_date: "2026-12-10" },
+          ];
+        }
+        return [];
+      }),
+    onChange: () => {},
+  });
+
+  await cloud.syncNow();
+
+  const tx37 = customers[0].transactions.find((t) => t.sysOrderId === 37);
+  const tx35 = customers[0].transactions.find((t) => t.sysOrderId === 35);
+  assert.equal(tx37.total, 3600, "T-000037 total updated from 3800 to 3600");
+  assert.equal(tx37.items[0].price, 3600, "T-000037 single item price also updated to 3600");
+  assert.equal(tx37.total - tx37.paid, 1600, "T-000037 remaining becomes 1600 (not 1800)");
+  assert.equal(tx35.total, 3600, "T-000035 effective total synced to 3600");
+  assert.equal(tx35.total - tx35.paid, 0, "T-000035 delivered order remaining becomes 0 (not 200)");
+
+  // Queueing a mobile per-suit price + paid + dueDate edit creates an order.update inbox message
+  cloud.queueOrderUpdate({
+    visitId: "v-37",
+    sysOrderId: 37,
+    total: 3500,
+    paid: 1600,
+    dueDate: "2026-12-16",
+    notes: "تعديل من الموبايل",
+    items: [{ price: 3500, tailorFee: 650 }],
+    date: "2026-12-13",
+  });
+  const updMsg = savedState.outbox.find((m) => m.kind === "order.update");
+  assert.ok(updMsg, "order.update message queued in outbox");
+  assert.equal(updMsg.payload.total, 3500);
+  assert.equal(updMsg.payload.paid, 1600);
+  assert.equal(updMsg.payload.dueDate, "2026-12-16");
+  assert.equal(updMsg.payload.items[0].price, 3500);
+});
+
+test("12. addDaysIso computes +3 day default delivery dates cleanly across month/year boundaries", () => {
+  const { sandbox } = loadAllAndroidScripts();
+  const Forms = sandbox.AlMostafaForms;
+
+  assert.equal(Forms.addDaysIso("2026-12-13", 3), "2026-12-16");
+  assert.equal(Forms.addDaysIso("2026-12-30", 3), "2027-01-02");
+  assert.equal(Forms.addDaysIso("2026-02-27", 3), "2026-03-02");
+});
+
+
 
 
 

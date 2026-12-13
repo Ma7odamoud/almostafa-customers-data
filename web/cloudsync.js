@@ -253,6 +253,37 @@
       return queue("order.setPaid", { orderMsgId: visitId, paid: val, date: date || todayIso(), note: note || "" });
     }
 
+    function queueOrderUpdate({ visitId, sysOrderId, total, paid, dueDate, notes, items, date }) {
+      const orderMsgId = visitId ? String(visitId).toLowerCase() : null;
+      const orderId = Number(sysOrderId) > 0 ? Number(sysOrderId) : null;
+      if (!orderMsgId && !orderId) return null;
+      // نبدّل أي تعديل قديم لنفس الطلب لسه ما اتبعتش
+      st.outbox = st.outbox.filter(
+        (x) =>
+          !(
+            x.kind === "order.update" &&
+            ((orderMsgId && x.payload.orderMsgId === orderMsgId) || (orderId && Number(x.payload.sysOrderId) === orderId))
+          )
+      );
+      const payload = {
+        orderMsgId,
+        sysOrderId: orderId,
+        date: date || todayIso(),
+      };
+      if (total !== undefined && total !== null) payload.total = Math.max(0, num(total));
+      if (paid !== undefined && paid !== null) payload.paid = Math.max(0, num(paid));
+      if (dueDate !== undefined) payload.dueDate = dueDate || null;
+      if (notes !== undefined) payload.notes = String(notes || "").trim();
+      if (Array.isArray(items) && items.length) {
+        payload.items = items.map((it) => ({
+          price: Math.max(0, num(it.price)),
+          tailorFee: it.tailorFee !== undefined && it.tailorFee !== "" ? Math.max(0, num(it.tailorFee)) : undefined,
+          notes: it.notes !== undefined ? String(it.notes || "").trim() : undefined,
+        }));
+      }
+      return queue("order.update", payload);
+    }
+
     function queueOrderDeliver({ visitId, customer, deliverAll, date }) {
       const d = date || todayIso();
       if (visitId) {
@@ -602,7 +633,7 @@
         if (r.state === "DONE" && r.kind !== "customer.delete" && result && result.customerId && w && w.appId) {
           links.push({ appId: Number(w.appId), customerId: Number(result.customerId), uid: result.uid ? String(result.uid).toLowerCase() : null });
         }
-        if (r.state === "DONE" && (r.kind === "customer.save" || r.kind === "customer.delete" || r.kind === "order.setPaid" || r.kind === "order.deliver" || r.kind === "sale.reverse")) delete st.results[id]; // مش محتاجينها تاني
+        if (r.state === "DONE" && (r.kind === "customer.save" || r.kind === "customer.delete" || r.kind === "order.setPaid" || r.kind === "order.update" || r.kind === "order.deliver" || r.kind === "sale.reverse")) delete st.results[id]; // مش محتاجينها تاني
       }
       // 3) حالة الطلبات في السيستم
       for (const o of res[i++] || []) {
@@ -931,21 +962,21 @@
           if (derived > 0 && !bySysId.has(derived)) bySysId.set(derived, c);
         }
       }
-      const hasPendingOrderAction = (visitId) => {
-        if (!visitId) return false;
-        const vid = String(visitId).toLowerCase();
+      const hasPendingOrderAction = (visitId, orderId) => {
+        const vid = visitId ? String(visitId).toLowerCase() : "";
+        const oid = Number(orderId || 0);
         if (
           st.outbox.some(
             (m) =>
-              (m.kind === "order.setPaid" || m.kind === "order.payment" || m.kind === "order.deliver") &&
+              (m.kind === "order.setPaid" || m.kind === "order.payment" || m.kind === "order.deliver" || m.kind === "order.update") &&
               m.payload &&
-              String(m.payload.orderMsgId || "").toLowerCase() === vid
+              ((vid && String(m.payload.orderMsgId || "").toLowerCase() === vid) || (oid > 0 && Number(m.payload.sysOrderId || 0) === oid))
           )
         ) {
           return true;
         }
         return Object.values(st.watch || {}).some(
-          (w) => w && (w.kind === "order.setPaid" || w.kind === "order.payment" || w.kind === "order.deliver")
+          (w) => w && (w.kind === "order.setPaid" || w.kind === "order.payment" || w.kind === "order.deliver" || w.kind === "order.update")
         );
       };
 
@@ -954,9 +985,14 @@
         const custSysId = Number(o.customer_id);
         if (!(orderId > 0) || !(custSysId > 0)) continue;
         const msgId = o.msg_id ? String(o.msg_id).toLowerCase() : "";
-        const totalEgp = Math.round(Number(o.suit_price || 0)) / 100;
+        const rawTotalEgp = Math.round(Number(o.suit_price || 0)) / 100;
         const paidEgp = Math.round(Number(o.paid || 0)) / 100;
         const remEgp = Math.round(Number(o.remaining || 0)) / 100;
+        // للطلبات المكتملة/المسلّمة: paid + remaining يساوي الإيراد الفعلي بعد أي تسوية أو خصم
+        const totalEgp =
+          o.status === "COMPLETED" || o.status === "DELIVERED"
+            ? Math.max(0, Math.round(Number(o.paid || 0) + Number(o.remaining || 0)) / 100)
+            : rawTotalEgp;
         if (msgId) {
           st.orders[msgId] = {
             id: orderId,
@@ -1001,7 +1037,7 @@
             existing.visitId = msgId;
             dirty = true;
           }
-          if (!hasPendingOrderAction(existing.visitId)) {
+          if (!hasPendingOrderAction(existing.visitId, orderId)) {
             const nextStatus = o.status || "PENDING";
             if (existing.status !== nextStatus) {
               existing.status = nextStatus;
@@ -1018,8 +1054,11 @@
                 existing.paid = paidEgp;
                 dirty = true;
               }
-              if (!(Number(existing.total || 0) > 0) && totalEgp > 0) {
+              if (totalEgp > 0 && Math.abs(Number(existing.total || 0) - totalEgp) > 0.001) {
                 existing.total = totalEgp;
+                if (Array.isArray(existing.items) && existing.items.length === 1) {
+                  existing.items[0].price = totalEgp;
+                }
                 dirty = true;
               }
             }
@@ -1103,6 +1142,7 @@
       queueOrder,
       queuePayment,
       queueSetPaid,
+      queueOrderUpdate,
       queueOrderDeliver,
       queueSale,
       queueSaleReverse,
