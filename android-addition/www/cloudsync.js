@@ -837,10 +837,92 @@
       if (dropped.length) await adapter.removeCustomers(dropped);
     }
 
+    /** تنظيف أي نسخة مكررة (مصطنعة من المزامنة) لطلب موجود أصلاً عند العميل، ونقل بيانات الربط للطلب الأصلي. */
+    function deduplicateCustomerTransactions(c, now) {
+      const txs = Array.isArray(c.transactions) ? c.transactions : [];
+      if (txs.length < 2) return [];
+      const isSynthetic = (t) =>
+        Number(t.id) >= SYS_ID_BASE || String(t.note || "").startsWith("متزامن من السيستم");
+      const reals = txs.filter((t) => !isSynthetic(t));
+      const syns = txs.filter((t) => isSynthetic(t));
+      const droppedIds = [];
+      const usedRealIds = new Set();
+
+      // 1) لو فيه طلب مصطنع بيطابق طلب محلي أصلي (بنفس sysOrderId أو visitId أو نفس السعر الكلي) ندمجه في الأصلي ونشيل المصطنع
+      for (const syn of syns) {
+        const sOrder = Number(syn.sysOrderId || 0) || (Number(syn.id) >= SYS_ID_BASE ? Number(syn.id) - SYS_ID_BASE : 0);
+        const sVisit = syn.visitId ? String(syn.visitId).toLowerCase() : "";
+        const sTotal = Number(syn.total || 0);
+        const sPaid = Number(syn.paid || 0);
+        let match =
+          reals.find((r) => !usedRealIds.has(r.id) && sOrder > 0 && Number(r.sysOrderId) === sOrder) ||
+          reals.find((r) => !usedRealIds.has(r.id) && sVisit && r.visitId && String(r.visitId).toLowerCase() === sVisit) ||
+          reals.find(
+            (r) =>
+              !usedRealIds.has(r.id) &&
+              (!r.sysOrderId || Number(r.sysOrderId) === sOrder) &&
+              sTotal > 0 &&
+              Math.abs(Number(r.total || 0) - sTotal) < 0.01 &&
+              (r.date === syn.date || Math.abs(Number(r.paid || 0) - sPaid) < 0.01)
+          ) ||
+          reals.find(
+            (r) =>
+              !usedRealIds.has(r.id) &&
+              (!r.sysOrderId || Number(r.sysOrderId) === sOrder) &&
+              sTotal > 0 &&
+              Math.abs(Number(r.total || 0) - sTotal) < 0.01
+          );
+        if (match) {
+          usedRealIds.add(match.id);
+          if (sOrder > 0 && !match.sysOrderId) match.sysOrderId = sOrder;
+          if (syn.orderNo && !match.orderNo) match.orderNo = syn.orderNo;
+          if (sVisit && !match.visitId) match.visitId = sVisit;
+          if (syn.status && !match.status) match.status = syn.status;
+          match.updatedAt = now;
+          droppedIds.push(syn.id);
+        }
+      }
+
+      // 2) لو فيه طلبين مصطنعين بنفس sysOrderId أو visitId نشيل الزيادة
+      const seenSynOrder = new Set();
+      const seenSynVisit = new Set();
+      for (const syn of syns) {
+        if (droppedIds.includes(syn.id)) continue;
+        const sOrder = Number(syn.sysOrderId || 0);
+        const sVisit = syn.visitId ? String(syn.visitId).toLowerCase() : "";
+        if ((sOrder > 0 && seenSynOrder.has(sOrder)) || (sVisit && seenSynVisit.has(sVisit))) {
+          droppedIds.push(syn.id);
+          continue;
+        }
+        if (sOrder > 0) seenSynOrder.add(sOrder);
+        if (sVisit) seenSynVisit.add(sVisit);
+      }
+
+      if (droppedIds.length) {
+        const dropSet = new Set(droppedIds);
+        c.transactions = txs.filter((t) => !dropSet.has(t.id));
+        c._dropTxIds = Array.from(new Set([...(c._dropTxIds || []), ...droppedIds]));
+      }
+      return droppedIds;
+    }
+
     /** طلبات التفصيل في السيستم تتطابق وتظهر في ملف العميل على الموبايل (حتى لو اتعملت من السيستم أو قبل إعادة تثبيت التطبيق). */
     async function mergeOrders(orderRows) {
-      if (!Array.isArray(orderRows) || !orderRows.length) return;
       const local = (adapter.getCustomers() || []).slice();
+      const changedList = new Map();
+      const now = new Date().toISOString();
+
+      // أولاً: تنظيف أي تكرارات حصلت قبل كده عند أي عميل
+      for (const c of local) {
+        const dropped = deduplicateCustomerTransactions(c, now);
+        if (dropped.length) changedList.set(c.id, c);
+      }
+
+      if (!Array.isArray(orderRows) || !orderRows.length) {
+        if (changedList.size) await adapter.upsertCustomers([...changedList.values()]);
+        return;
+      }
+
       const bySysId = new Map();
       for (const c of local) {
         if (c.sysId != null && Number(c.sysId) > 0) bySysId.set(Number(c.sysId), c);
@@ -867,8 +949,6 @@
         );
       };
 
-      const changedList = new Map();
-      const now = new Date().toISOString();
       for (const o of orderRows) {
         const orderId = Number(o.id);
         const custSysId = Number(o.customer_id);
@@ -889,12 +969,24 @@
         const c = bySysId.get(custSysId);
         if (!c) continue;
         c.transactions = Array.isArray(c.transactions) ? c.transactions : [];
-        const existing = c.transactions.find(
+        // 1) مطابقة مباشرة برقم الطلب في السيستم أو رقم الزيارة
+        let existing = c.transactions.find(
           (t) =>
             Number(t.sysOrderId) === orderId ||
             t.id === SYS_ID_BASE + orderId ||
             (msgId && t.visitId && String(t.visitId).toLowerCase() === msgId)
         );
+        // 2) مطابقة طلب محلي قديم غير مربوط له نفس الإجمالي (بدلاً من إنشاء نسخة مكررة)
+        if (!existing && totalEgp > 0) {
+          const unlinked = c.transactions.filter(
+            (t) => !t.sysOrderId && Number(t.id) < SYS_ID_BASE && (!msgId || !t.visitId) && Math.abs(Number(t.total || 0) - totalEgp) < 0.01
+          );
+          existing =
+            unlinked.find((t) => t.date === o.order_date && Math.abs(Number(t.paid || 0) - paidEgp) < 0.01) ||
+            unlinked.find((t) => t.date === o.order_date || Math.abs(Number(t.paid || 0) - paidEgp) < 0.01) ||
+            unlinked[0] ||
+            null;
+        }
         if (existing) {
           let dirty = false;
           if (Number(existing.sysOrderId) !== orderId) {

@@ -617,6 +617,9 @@ class LocalDataStore:
                         fields[fk] = target[fk]
                 target.update(fields)
                 # دمج المعاملات المتزامنة من السيستم (أو بعد دمج عميل مكرر) بدون مسح أي معاملة محلية
+                drop_tx_ids = {int(x) for x in raw.get("_dropTxIds", []) if isinstance(x, int) and not isinstance(x, bool)} if isinstance(raw.get("_dropTxIds"), list) else set()
+                if drop_tx_ids and isinstance(target.get("transactions"), list):
+                    target["transactions"] = [t for t in target["transactions"] if t.get("id") not in drop_tx_ids]
                 if isinstance(raw.get("transactions"), list):
                     existing_txs = target.get("transactions") if isinstance(target.get("transactions"), list) else []
                     merged_txs = list(existing_txs)

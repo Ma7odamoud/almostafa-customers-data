@@ -684,5 +684,95 @@ test("9. upgrading to syncVersion 2 automatically re-pulls all customers once to
   assert.equal(customers[0].transactions.length, 1, "existing order T-000008 stays intact");
 });
 
+test("10. cleans up already-doubled mobile orders (5600 -> 2800) and links unlinked local orders without duplicating", async () => {
+  const { sandbox } = loadAllAndroidScripts();
+  const Cloud = sandbox.AlMostafaCloud;
+
+  let savedState = null;
+  const customers = [
+    // Customer A: already doubled by previous sync (local بدلة + synthetic طلب تفصيل T-000037 = 5600 remaining instead of 2800)
+    {
+      id: 101,
+      sysId: 50,
+      sysUid: "cust-50-uid",
+      name: "عميل متكرر",
+      phone: "",
+      measurements: {},
+      transactions: [
+        { id: 5001, date: "2026-12-10", item: "بدلة", fabric: "صوف", meters: "3", total: 3800, paid: 1000 },
+        { id: Cloud.SYS_ID_BASE + 37, sysOrderId: 37, orderNo: "T-000037", date: "2026-12-10", item: "طلب تفصيل T-000037", total: 3800, paid: 1000, note: "متزامن من السيستم (T-000037)", status: "PENDING" },
+      ],
+    },
+    // Customer B: unlinked local order (no visitId, no sysOrderId) matching a desktop order with msg_id = null
+    {
+      id: 102,
+      sysId: 51,
+      sysUid: "cust-51-uid",
+      name: "عميل قديم",
+      phone: "",
+      measurements: {},
+      transactions: [
+        { id: 5002, date: "2026-12-11", item: "بدلة", fabric: "كشمير", meters: "3.5", total: 2800, paid: 0 },
+      ],
+    },
+  ];
+
+  const cloud = Cloud.create({
+    device: "الموبايل",
+    isConfigured: async () => true,
+    loadState: async () => savedState,
+    saveState: async (st) => {
+      savedState = JSON.parse(JSON.stringify(st));
+    },
+    getCustomers: () => customers,
+    upsertCustomers: async (list) => {
+      for (const raw of list) {
+        const target = customers.find((c) => c.id === raw.id);
+        if (!target) continue;
+        if (Array.isArray(raw._dropTxIds) && raw._dropTxIds.length) {
+          const drop = new Set(raw._dropTxIds);
+          target.transactions = target.transactions.filter((t) => !drop.has(t.id));
+          delete raw._dropTxIds;
+        }
+        Object.assign(target, raw);
+      }
+    },
+    removeCustomers: async () => {},
+    run: async (reqs) =>
+      reqs.map((r) => {
+        if (r.name === "ping") return [{ ok: 1, schema_version: 13 }];
+        if (r.name === "customer_orders") {
+          return [
+            { id: 37, order_no: "T-000037", msg_id: null, customer_id: 50, status: "PENDING", suit_price: 380000, paid: 100000, remaining: 280000, order_date: "2026-12-10" },
+            { id: 38, order_no: "T-000038", msg_id: null, customer_id: 51, status: "PENDING", suit_price: 280000, paid: 0, remaining: 280000, order_date: "2026-12-11" },
+          ];
+        }
+        return [];
+      }),
+    onChange: () => {},
+  });
+
+  await cloud.syncNow();
+
+  // Customer A: cleaned back down from 2 transactions (5600 remaining) to 1 transaction (2800 remaining)
+  assert.equal(customers[0].transactions.length, 1, "duplicate synthetic order must be removed");
+  assert.equal(customers[0].transactions[0].id, 5001, "original local transaction kept");
+  assert.equal(customers[0].transactions[0].item, "بدلة");
+  assert.equal(customers[0].transactions[0].sysOrderId, 37);
+  assert.equal(customers[0].transactions[0].total - customers[0].transactions[0].paid, 2800, "remaining back to 2800 (not 5600)");
+
+  // Customer B: linked in place without creating a second copy
+  assert.equal(customers[1].transactions.length, 1, "unlinked local order must not be duplicated");
+  assert.equal(customers[1].transactions[0].id, 5002);
+  assert.equal(customers[1].transactions[0].sysOrderId, 38);
+  assert.equal(customers[1].transactions[0].total - customers[1].transactions[0].paid, 2800);
+
+  // Syncing a second time keeps both at 1 transaction
+  await cloud.syncNow();
+  assert.equal(customers[0].transactions.length, 1);
+  assert.equal(customers[1].transactions.length, 1);
+});
+
+
 
 
