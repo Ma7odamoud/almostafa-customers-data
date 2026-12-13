@@ -1046,6 +1046,14 @@ function renderSystemStatus() {
     : "";
   const seen = $("btn-sys-seen");
   if (seen) seen.onclick = () => (cloud.markRejectionsSeen(), renderSystemStatus());
+  if (st.rejected.length) {
+    renderSystemStatus._shownRej = renderSystemStatus._shownRej || new Set();
+    const fresh = st.rejected.filter((r) => !renderSystemStatus._shownRej.has(r.msgId));
+    if (fresh.length) {
+      for (const r of fresh) renderSystemStatus._shownRej.add(r.msgId);
+      showErrorBanner(`السيستم رفض تعديل: ${fresh[0].error || "راجع شاشة الإعدادات"}`);
+    }
+  }
 }
 
 async function saveSystemForm(e) {
@@ -1412,18 +1420,33 @@ function openOperationDetailModal(customer, op) {
       }
       cust.updatedAt = ts;
       await persistLocalAndSync();
-      const primary = targets[0];
-      if (primary && (primary.visitId || primary.sysOrderId)) {
-        cloud.queueOrderUpdate({
-          visitId: primary.visitId || null,
-          sysOrderId: primary.sysOrderId || null,
-          total: newTotal,
-          paid: newPaid,
-          dueDate: newDue || null,
-          notes: newNote,
-          items: updatedItems,
-          date: todayIso(),
-        });
+      if (targets.length === 1) {
+        const primary = targets[0];
+        if (primary && (primary.visitId || primary.sysOrderId)) {
+          cloud.queueOrderUpdate({
+            visitId: primary.visitId || null,
+            sysOrderId: primary.sysOrderId || null,
+            total: newTotal,
+            paid: newPaid,
+            dueDate: newDue || null,
+            notes: newNote,
+            items: updatedItems,
+            date: todayIso(),
+          });
+        }
+      } else {
+        for (const t of targets) {
+          if (t && (t.visitId || t.sysOrderId)) {
+            cloud.queueOrderUpdate({
+              visitId: t.visitId || null,
+              sysOrderId: t.sysOrderId || null,
+              paid: t.paid,
+              dueDate: newDue || t.dueDate || null,
+              notes: newNote || t.note || "",
+              date: todayIso(),
+            });
+          }
+        }
       }
       closeModal("modal-op-detail");
       renderAll();
@@ -1450,6 +1473,7 @@ async function deliverOperation(customer, op) {
   const ids = new Set(op.txs.map((t) => t.id));
   const targets = (cust.transactions || []).filter((t) => ids.has(t.id));
   const visited = new Set();
+  const visitedSys = new Set();
   let hadUnlinked = false;
   for (const tx of targets) {
     const total = Number(tx.total || 0);
@@ -1463,7 +1487,12 @@ async function deliverOperation(customer, op) {
     if (tx.visitId) {
       if (!visited.has(tx.visitId)) {
         visited.add(tx.visitId);
-        cloud.queueOrderDeliver({ visitId: tx.visitId, customer: cust, date: today });
+        cloud.queueOrderDeliver({ visitId: tx.visitId, sysOrderId: tx.sysOrderId || null, customer: cust, date: today });
+      }
+    } else if (tx.sysOrderId) {
+      if (!visitedSys.has(Number(tx.sysOrderId))) {
+        visitedSys.add(Number(tx.sysOrderId));
+        cloud.queueOrderDeliver({ sysOrderId: Number(tx.sysOrderId), customer: cust, date: today });
       }
     } else {
       hadUnlinked = true;
@@ -1588,12 +1617,20 @@ async function saveEditPaidForm(e) {
   cust.updatedAt = ts;
   await persistLocalAndSync();
   const byVisitPaid = new Map();
+  const bySysPaid = new Map();
   for (const t of targets) {
-    if (!t.visitId) continue;
-    byVisitPaid.set(t.visitId, Math.round(((byVisitPaid.get(t.visitId) || 0) + Number(t.paid || 0)) * 100) / 100);
+    if (t.visitId) {
+      byVisitPaid.set(t.visitId, Math.round(((byVisitPaid.get(t.visitId) || 0) + Number(t.paid || 0)) * 100) / 100);
+    } else if (t.sysOrderId) {
+      const sid = Number(t.sysOrderId);
+      bySysPaid.set(sid, Math.round(((bySysPaid.get(sid) || 0) + Number(t.paid || 0)) * 100) / 100);
+    }
   }
   for (const [vId, vPaid] of byVisitPaid.entries()) {
     cloud.queueSetPaid(vId, vPaid, todayIso());
+  }
+  for (const [sId, sPaid] of bySysPaid.entries()) {
+    cloud.queueOrderUpdate({ sysOrderId: sId, paid: sPaid, date: todayIso() });
   }
   state.editingPaid = null;
   closeModal("modal-edit-paid");
@@ -1689,7 +1726,7 @@ function openTxModal(customerId, txId = null) {
   const note = $("tx-system-note");
   note.classList.toggle("hidden", !info);
   note.textContent = info
-    ? `${info.label}. أي دفعة زيادة هنا بتتبعت للسيستم. باقي التعديلات (القماش والسعر) بتتعمل من السيستم نفسه.`
+    ? `${info.label}. أي تعديل في السعر أو المدفوع أو الملاحظات بيتبعت تلقائي للسيستم.`
     : "";
   $("tx-fabric").value = tx ? tx.fabric || "" : "";
   $("tx-meters").value = tx ? tx.meters || "" : "";
@@ -1710,15 +1747,35 @@ async function saveTxForm(e) {
   const ts = nowIso();
   touchSyncMeta(ts);
   const before = txId ? cust.transactions.find((t) => t.id === Number(txId)) : null;
+  const nextTotal = Math.round(Number($("tx-total").value || 0) * 100) / 100;
+  const nextPaid = Math.round(Number($("tx-paid").value || 0) * 100) / 100;
+  const nextFee = Math.round(Number($("tx-fee").value || 0) * 100) / 100;
+  const nextItems =
+    before && Array.isArray(before.items)
+      ? before.items.length === 1
+        ? [{ ...before.items[0], price: nextTotal, tailorFee: nextFee }]
+        : before.items
+      : undefined;
   const txData = {
-    ...(before ? { visitId: before.visitId, fabricId: before.fabricId, fabricSource: before.fabricSource, dueDate: before.dueDate, items: before.items } : {}),
-    tailorFee: Number($("tx-fee").value || 0),
+    ...(before
+      ? {
+          visitId: before.visitId,
+          sysOrderId: before.sysOrderId,
+          orderNo: before.orderNo,
+          status: before.status,
+          fabricId: before.fabricId,
+          fabricSource: before.fabricSource,
+          dueDate: before.dueDate,
+          items: nextItems,
+        }
+      : {}),
+    tailorFee: nextFee,
     date: $("tx-date").value,
     item: $("tx-item").value.trim() || "بدلة",
     fabric: $("tx-fabric").value.trim(),
     meters: $("tx-meters").value.trim(),
-    total: Number($("tx-total").value || 0),
-    paid: Number($("tx-paid").value || 0),
+    total: nextTotal,
+    paid: nextPaid,
     note: $("tx-note").value,
     updatedAt: ts,
   };
@@ -1727,7 +1784,7 @@ async function saveTxForm(e) {
     const tid = Number(txId);
     const idx = cust.transactions.findIndex((t) => t.id === tid);
     if (idx !== -1) cust.transactions[idx] = { id: tid, ...txData };
-    showToast("تم تعديل المعاملة.");
+    showToast("تم تعديل المعاملة وإرسالها للسيستم.");
   } else {
     cust.transactions.push({ id: nextId(), ...txData });
     showToast("تمت إضافة المعاملة.");
@@ -1735,8 +1792,17 @@ async function saveTxForm(e) {
   cust.updatedAt = ts;
 
   await persistLocalAndSync();
-  if (before && before.visitId && txData.paid !== Number(before.paid || 0)) {
-    cloud.queueSetPaid(before.visitId, txData.paid, txData.date);
+  if (before && (before.visitId || before.sysOrderId)) {
+    cloud.queueOrderUpdate({
+      visitId: before.visitId || null,
+      sysOrderId: before.sysOrderId || null,
+      total: txData.total,
+      paid: txData.paid,
+      dueDate: txData.dueDate || null,
+      notes: txData.note,
+      items: Array.isArray(nextItems) && nextItems.length === 1 ? nextItems : null,
+      date: todayIso(),
+    });
   }
   closeModal("modal-tx");
   renderAll();

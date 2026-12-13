@@ -245,12 +245,20 @@
       return queue("order.payment", { orderMsgId: visitId, amount: num(amount), date: date || todayIso(), kind: kind === "REFUND" ? "REFUND" : "PAYMENT" });
     }
 
-    function queueSetPaid(visitId, paid, date, note) {
-      if (!visitId) return null;
+    function queueSetPaid(visitId, paid, date, note, sysOrderId) {
+      const orderMsgId = visitId ? String(visitId).toLowerCase() : null;
+      const orderId = Number(sysOrderId) > 0 ? Number(sysOrderId) : null;
+      if (!orderMsgId && !orderId) return null;
       const val = Math.max(0, num(paid));
       // لو فيه تعديل مدفوع قديم لنفس الطلب لسه ما اتبعتش، نبدله بالجديد
-      st.outbox = st.outbox.filter((x) => !(x.kind === "order.setPaid" && x.payload.orderMsgId === visitId));
-      return queue("order.setPaid", { orderMsgId: visitId, paid: val, date: date || todayIso(), note: note || "" });
+      st.outbox = st.outbox.filter(
+        (x) =>
+          !(
+            x.kind === "order.setPaid" &&
+            ((orderMsgId && x.payload.orderMsgId === orderMsgId) || (orderId && Number(x.payload.sysOrderId) === orderId))
+          )
+      );
+      return queue("order.setPaid", { orderMsgId, sysOrderId: orderId, paid: val, date: date || todayIso(), note: note || "" });
     }
 
     function queueOrderUpdate({ visitId, sysOrderId, total, paid, dueDate, notes, items, date }) {
@@ -284,11 +292,19 @@
       return queue("order.update", payload);
     }
 
-    function queueOrderDeliver({ visitId, customer, deliverAll, date }) {
+    function queueOrderDeliver({ visitId, sysOrderId, customer, deliverAll, date }) {
       const d = date || todayIso();
-      if (visitId) {
-        st.outbox = st.outbox.filter((x) => !(x.kind === "order.deliver" && x.payload.orderMsgId === visitId));
-        return queue("order.deliver", { orderMsgId: visitId, date: d });
+      const orderMsgId = visitId ? String(visitId).toLowerCase() : null;
+      const orderId = Number(sysOrderId) > 0 ? Number(sysOrderId) : null;
+      if (orderMsgId || orderId) {
+        st.outbox = st.outbox.filter(
+          (x) =>
+            !(
+              x.kind === "order.deliver" &&
+              ((orderMsgId && x.payload.orderMsgId === orderMsgId) || (orderId && Number(x.payload.sysOrderId) === orderId))
+            )
+        );
+        return queue("order.deliver", { orderMsgId, sysOrderId: orderId, date: d });
       }
       if (deliverAll && customer) {
         return queue("order.deliver", {
@@ -613,8 +629,19 @@
       for (const m of sending) {
         i++;
         st.outbox = st.outbox.filter((x) => x.msgId !== m.msgId);
-        const appId = m.payload && (m.payload.appId || (m.payload.customer && m.payload.customer.appId));
-        st.watch[m.msgId] = { kind: m.kind, createdAt: m.createdAt, appId: appId || null };
+        const p = m.payload || {};
+        const appId = p.appId || (p.customer && p.customer.appId) || null;
+        const sysId = p.sysId || p.customerSysId || (p.customer && p.customer.sysId) || null;
+        const orderMsgId = p.orderMsgId ? String(p.orderMsgId).toLowerCase() : null;
+        const sysOrderId = Number(p.sysOrderId) > 0 ? Number(p.sysOrderId) : null;
+        st.watch[m.msgId] = {
+          kind: m.kind,
+          createdAt: m.createdAt,
+          appId: appId ? Number(appId) : null,
+          sysId: sysId ? Number(sysId) : null,
+          orderMsgId,
+          sysOrderId,
+        };
       }
       // 2) النتايج من كمبيوتر المحل
       const links = [];
@@ -782,8 +809,26 @@
       const local = (adapter.getCustomers() || []).slice();
       const byId = new Map(local.map((c) => [Number(c.id), c]));
       const changedList = new Map();
-      const pendingFor = (appId) =>
-        st.outbox.some((m) => m.payload && (Number(m.payload.appId) === Number(appId) || (m.payload.customer && Number(m.payload.customer.appId) === Number(appId))));
+      const pendingFor = (appId, sysId) => {
+        const aid = Number(appId || 0);
+        const sid = Number(sysId || 0);
+        if (
+          st.outbox.some((m) => {
+            const p = m.payload || {};
+            const pApp = Number(p.appId || (p.customer && p.customer.appId) || 0);
+            const pSys = Number(p.sysId || (p.customer && p.customer.sysId) || 0);
+            return (aid > 0 && pApp === aid) || (sid > 0 && pSys === sid);
+          })
+        ) {
+          return true;
+        }
+        return Object.values(st.watch || {}).some(
+          (w) =>
+            w &&
+            (w.kind === "customer.save" || w.kind === "order.create") &&
+            ((aid > 0 && Number(w.appId || 0) === aid) || (sid > 0 && Number(w.sysId || 0) === sid))
+        );
+      };
 
       // نتايج الرسايل: عميل التطبيق اتسجل في السيستم برقم كذا
       for (const l of links) {
@@ -845,7 +890,7 @@
         }
         c.sysId = sysId;
         c.sysUid = uid;
-        if (!pendingFor(c.id) && !linkedByPhone) {
+        if (!pendingFor(c.id, sysId) && !linkedByPhone) {
           // التعديل اللي في السيستم هو الأحدث، لكن عمرنا ما نمسح مقاس أو ملاحظة موجودة على الموبايل بقيمة فاضية
           const mergedMeas = { ...parseMeasurements(null), ...(c.measurements || {}) };
           for (const k of MEASUREMENT_KEYS) {
@@ -962,22 +1007,30 @@
           if (derived > 0 && !bySysId.has(derived)) bySysId.set(derived, c);
         }
       }
-      const hasPendingOrderAction = (visitId, orderId) => {
+      const hasPendingOrderAction = (visitId, orderId, custSysId) => {
         const vid = visitId ? String(visitId).toLowerCase() : "";
         const oid = Number(orderId || 0);
+        const csid = Number(custSysId || 0);
         if (
           st.outbox.some(
             (m) =>
               (m.kind === "order.setPaid" || m.kind === "order.payment" || m.kind === "order.deliver" || m.kind === "order.update") &&
               m.payload &&
-              ((vid && String(m.payload.orderMsgId || "").toLowerCase() === vid) || (oid > 0 && Number(m.payload.sysOrderId || 0) === oid))
+              ((vid && String(m.payload.orderMsgId || "").toLowerCase() === vid) ||
+                (oid > 0 && Number(m.payload.sysOrderId || 0) === oid) ||
+                (m.kind === "order.deliver" && m.payload.deliverAll && (!csid || !m.payload.customerSysId || Number(m.payload.customerSysId) === csid)))
           )
         ) {
           return true;
         }
-        return Object.values(st.watch || {}).some(
-          (w) => w && (w.kind === "order.setPaid" || w.kind === "order.payment" || w.kind === "order.deliver" || w.kind === "order.update")
-        );
+        return Object.values(st.watch || {}).some((w) => {
+          if (!w) return false;
+          if (w.kind !== "order.setPaid" && w.kind !== "order.payment" && w.kind !== "order.deliver" && w.kind !== "order.update") return false;
+          if (vid && w.orderMsgId && String(w.orderMsgId).toLowerCase() === vid) return true;
+          if (oid > 0 && Number(w.sysOrderId || 0) === oid) return true;
+          // Legacy watch entries without orderMsgId/sysOrderId or deliverAll: protect conservatively
+          return !w.orderMsgId && !w.sysOrderId;
+        });
       };
 
       for (const o of orderRows) {
@@ -1037,7 +1090,7 @@
             existing.visitId = msgId;
             dirty = true;
           }
-          if (!hasPendingOrderAction(existing.visitId, orderId)) {
+          if (!hasPendingOrderAction(existing.visitId, orderId, custSysId)) {
             const nextStatus = o.status || "PENDING";
             if (existing.status !== nextStatus) {
               existing.status = nextStatus;
