@@ -59,6 +59,14 @@
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
   }
 
+  function addDaysIso(iso, days) {
+    const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date();
+    d.setDate(d.getDate() + Number(days || 0));
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
+
   function splitPhone(phone) {
     const p = String(phone || "").trim();
     if (!p) return { code: "+20", num: "" };
@@ -411,6 +419,7 @@
             <div class="cf-field">
               <label>معاد التسليم</label>
               <input type="date" class="cf-due" />
+              <div class="cf-hint">لو اتساب فاضي بيتسجل تلقائياً بعد 3 أيام (أو بنفس معاد تسليم طلبات العميل في نفس اليوم).</div>
               <div class="cf-err" data-err="due"></div>
             </div>
             <div class="cf-field">
@@ -644,7 +653,13 @@
       </form>`;
     const form = host.querySelector("form");
     const order = wireOrderSection(form, "cf-ord", opts.cloud, opts.tailoringProducts);
-    if (opts.customer.deliveryDate && opts.customer.deliveryDate >= todayIso()) form.querySelector(".cf-due").value = opts.customer.deliveryDate;
+    const today = todayIso();
+    const sameDayDue = ((opts.customer && opts.customer.transactions) || [])
+      .filter((t) => t && t.date === today && t.dueDate && t.status !== "DELIVERED" && t.status !== "CANCELLED")
+      .map((t) => t.dueDate)
+      .pop();
+    const prefillDue = sameDayDue || (opts.customer.deliveryDate && opts.customer.deliveryDate >= today ? opts.customer.deliveryDate : "");
+    if (prefillDue) form.querySelector(".cf-due").value = prefillDue;
     form.querySelector(".cf-cancel").addEventListener("click", () => opts.onCancel && opts.onCancel());
     let saving = false;
     form.addEventListener("submit", async (e) => {
@@ -740,6 +755,7 @@
     orderToTransaction,
     itemsToTransactions,
     summarizeOrderItems,
+    addDaysIso,
     splitPhone,
     combinePhone,
     ITEM_TYPES,

@@ -1096,10 +1096,36 @@ function openCustomerModal(customer = null) {
   openModal("modal-customer");
 }
 
+function resolveSmartDueDate(customer, orderDate, chosenDueDate) {
+  const baseDate = orderDate || todayIso();
+  const explicit = String(chosenDueDate || "").trim();
+  if (explicit) return explicit;
+  const sameDaySibling = ((customer && customer.transactions) || [])
+    .filter((t) => t && t.date === baseDate && t.dueDate && t.status !== "DELIVERED" && t.status !== "CANCELLED")
+    .map((t) => String(t.dueDate).trim())
+    .pop();
+  return sameDaySibling || AlMostafaForms.addDaysIso(baseDate, 3);
+}
+
+function propagateDueDateToSiblings(customer, orderDate, dueDate, ts, exceptTxId) {
+  if (!customer || !dueDate) return;
+  for (const t of customer.transactions || []) {
+    if (!t || t.id === exceptTxId) continue;
+    if (t.date === orderDate && !t.dueDate && t.status !== "DELIVERED" && t.status !== "CANCELLED") {
+      t.dueDate = dueDate;
+      t.updatedAt = ts;
+    }
+  }
+}
+
 function addOrderTransactions(customer, order, ts) {
+  const orderDate = order.orderDate || todayIso();
+  order.dueDate = resolveSmartDueDate(customer, orderDate, order.dueDate);
   const visitId = cloud.newId();
   const tx = AlMostafaForms.orderToTransaction(order, visitId);
-  customer.transactions.push({ id: nextId(), ...tx, status: "PENDING", updatedAt: ts });
+  const newTx = { id: nextId(), ...tx, status: "PENDING", updatedAt: ts };
+  customer.transactions.push(newTx);
+  propagateDueDateToSiblings(customer, orderDate, order.dueDate, ts, newTx.id);
   if (order.dueDate) customer.deliveryDate = order.dueDate;
   customer.updatedAt = ts;
   return visitId;
@@ -1172,6 +1198,8 @@ function openOrderModal(customerId) {
 
 function openOperationDetailModal(customer, op) {
   if (!customer || !op) return;
+  const status = operationStatus(op);
+  const isCancelled = status === "CANCELLED";
   $("op-detail-title").textContent = `${op.title} — ${customer.name}`;
   const piecesHtml = (op.items || [])
     .map(
@@ -1193,6 +1221,31 @@ function openOperationDetailModal(customer, op) {
     )
     .join("");
 
+  const hasPerSuitItems = op.txs.length === 1 && Array.isArray(op.primaryTx.items) && op.primaryTx.items.length > 1;
+  const editItemsHtml = hasPerSuitItems
+    ? op.primaryTx.items
+        .map(
+          (it, i) => `
+        <div class="op-item-row" style="margin-bottom:8px">
+          <div class="op-item-head" style="margin-bottom:6px">
+            <span>${i + 1}. ${escapeHtml(it.itemType || "قطعة")} ${it.fabricName ? `— ${escapeHtml(it.fabricName)}` : ""}</span>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group" style="margin-bottom:0">
+              <label>سعر القطعة (ج.م)</label>
+              <input type="number" step="any" min="0" class="op-edit-item-price" data-idx="${i}" value="${Number(it.price || 0)}" />
+            </div>
+            <div class="form-group" style="margin-bottom:0">
+              <label>أجر الترزي (ج.م)</label>
+              <input type="number" step="any" min="0" class="op-edit-item-fee" data-idx="${i}" value="${Number(it.tailorFee || 0)}" />
+            </div>
+          </div>
+        </div>
+      `
+        )
+        .join("")
+    : "";
+
   $("op-detail-body").innerHTML = `
     <div class="detail-meta" style="margin-bottom:10px">
       <span class="meta-chip">العميل: ${escapeHtml(customer.name)}</span>
@@ -1210,21 +1263,57 @@ function openOperationDetailModal(customer, op) {
         <div><span>المدفوع</span><strong class="text-success">${formatMoney(op.paid)}</strong></div>
       </div>
     </div>
-    <h4 class="section-title">تفاصيل القطع (${op.items.length})</h4>
-    <div class="op-items-list">${piecesHtml}</div>
-    ${op.note ? `<p class="muted-text" style="margin-top:10px">ملاحظات العملية: ${escapeHtml(op.note)}</p>` : ""}
-    <div class="cf-actions" style="margin-top:14px;flex-wrap:wrap">
-      ${
-        canDeliverOperation(op)
-          ? `<button type="button" id="btn-op-detail-deliver" class="btn btn-deliver" style="flex:1 1 100%">${
-              op.balance > 0 ? `✓ تم التسليم — سداد المتبقي (${formatMoney(op.balance)} ج.م)` : "✓ تم التسليم"
-            }</button>`
-          : ""
-      }
-      <button type="button" id="btn-op-detail-paid" class="btn btn-gold" style="flex:1">${icon("edit")}<span>تعديل المدفوع</span></button>
-      <button type="button" class="btn btn-ghost" data-close="modal-op-detail">إغلاق</button>
+    <div id="op-view-mode">
+      <h4 class="section-title">تفاصيل القطع (${op.items.length})</h4>
+      <div class="op-items-list">${piecesHtml}</div>
+      ${op.note ? `<p class="muted-text" style="margin-top:10px">ملاحظات العملية: ${escapeHtml(op.note)}</p>` : ""}
+      <div class="cf-actions" style="margin-top:14px;flex-wrap:wrap">
+        ${
+          canDeliverOperation(op)
+            ? `<button type="button" id="btn-op-detail-deliver" class="btn btn-deliver" style="flex:1 1 100%">${
+                op.balance > 0 ? `✓ تم التسليم — سداد المتبقي (${formatMoney(op.balance)} ج.م)` : "✓ تم التسليم"
+              }</button>`
+            : ""
+        }
+        ${!isCancelled ? `<button type="button" id="btn-op-detail-edit-all" class="btn btn-gold" style="flex:1 1 100%">${icon("edit")}<span>تعديل الأسعار والمدفوع والتسليم</span></button>` : ""}
+        <button type="button" id="btn-op-detail-paid" class="btn btn-navy-outline" style="flex:1">${icon("edit")}<span>تعديل المدفوع</span></button>
+        <button type="button" class="btn btn-ghost" data-close="modal-op-detail">إغلاق</button>
+      </div>
     </div>
+    <form id="op-edit-form" class="hidden" style="margin-top:8px">
+      <h4 class="section-title">تعديل تفاصيل الطلب</h4>
+      ${hasPerSuitItems ? `<div>${editItemsHtml}</div>` : ""}
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>إجمالي السعر (ج.م)</label>
+          <input type="number" step="any" min="0" id="op-edit-total" value="${Number(op.total || 0)}" ${hasPerSuitItems ? "readonly" : ""} />
+        </div>
+        <div class="form-group">
+          <label>إجمالي المدفوع (ج.م)</label>
+          <input type="number" step="any" min="0" id="op-edit-paid" value="${Number(op.paid || 0)}" />
+        </div>
+      </div>
+      <div class="balance-preview">
+        <span>المتبقي بعد التعديل</span>
+        <strong id="op-edit-remaining">${formatMoney(op.balance)}</strong>
+      </div>
+      <div class="form-grid-2">
+        <div class="form-group">
+          <label>معاد التسليم</label>
+          <input type="date" id="op-edit-due" value="${escapeHtml(op.dueDate || "")}" />
+        </div>
+        <div class="form-group">
+          <label>ملاحظات</label>
+          <input type="text" id="op-edit-note" value="${escapeHtml(op.note || "")}" />
+        </div>
+      </div>
+      <div class="cf-actions" style="margin-top:12px">
+        <button type="submit" class="btn btn-gold cf-save">✓ حفظ التعديلات وإرسالها للسيستم</button>
+        <button type="button" id="btn-op-edit-cancel" class="btn btn-ghost">رجوع</button>
+      </div>
+    </form>
   `;
+
   $("op-detail-body").querySelector("[data-close='modal-op-detail']").addEventListener("click", () => closeModal("modal-op-detail"));
   const delBtn = $("btn-op-detail-deliver");
   if (delBtn) {
@@ -1237,6 +1326,110 @@ function openOperationDetailModal(customer, op) {
     closeModal("modal-op-detail");
     openEditPaidModal(customer.id, op);
   });
+
+  const editToggle = $("btn-op-detail-edit-all");
+  const editForm = $("op-edit-form");
+  const viewMode = $("op-view-mode");
+  if (editToggle && editForm && viewMode) {
+    const syncPreview = () => {
+      let tot = Number($("op-edit-total").value || 0);
+      if (hasPerSuitItems) {
+        tot = 0;
+        editForm.querySelectorAll(".op-edit-item-price").forEach((inp) => {
+          tot += Number(inp.value || 0);
+        });
+        tot = Math.round(tot * 100) / 100;
+        $("op-edit-total").value = String(tot);
+      }
+      const pd = Number($("op-edit-paid").value || 0);
+      $("op-edit-remaining").textContent = pd > tot && tot > 0 ? "المدفوع أكبر من الإجمالي!" : formatMoney(Math.round((tot - pd) * 100) / 100);
+    };
+    editToggle.addEventListener("click", () => {
+      viewMode.classList.add("hidden");
+      editForm.classList.remove("hidden");
+      syncPreview();
+    });
+    $("btn-op-edit-cancel").addEventListener("click", () => {
+      editForm.classList.add("hidden");
+      viewMode.classList.remove("hidden");
+    });
+    editForm.querySelectorAll("input[type='number']").forEach((inp) => inp.addEventListener("input", syncPreview));
+    editForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      syncPreview();
+      const newTotal = Math.round(Number($("op-edit-total").value || 0) * 100) / 100;
+      const newPaid = Math.round(Number($("op-edit-paid").value || 0) * 100) / 100;
+      const newDue = String($("op-edit-due").value || "").trim();
+      const newNote = String($("op-edit-note").value || "").trim();
+      if (!Number.isFinite(newTotal) || newTotal < 0 || !Number.isFinite(newPaid) || newPaid < 0) {
+        showToast("اكتب أرقام صحيحة.", "error");
+        return;
+      }
+      if (newTotal > 0 && newPaid > newTotal) {
+        showToast(`المدفوع أكبر من إجمالي السعر (${formatMoney(newTotal)} ج.م).`, "error");
+        return;
+      }
+      const cust = state.db.customers.find((c) => c.id === customer.id);
+      if (!cust) return;
+      const ts = nowIso();
+      touchSyncMeta(ts);
+      const ids = new Set(op.txs.map((t) => t.id));
+      const targets = (cust.transactions || []).filter((t) => ids.has(t.id));
+      let updatedItems = null;
+      if (targets.length === 1) {
+        const t = targets[0];
+        t.total = newTotal;
+        t.paid = newPaid;
+        t.dueDate = newDue;
+        t.note = newNote;
+        if (hasPerSuitItems && Array.isArray(t.items)) {
+          const priceInputs = editForm.querySelectorAll(".op-edit-item-price");
+          const feeInputs = editForm.querySelectorAll(".op-edit-item-fee");
+          t.items.forEach((it, idx) => {
+            it.price = Math.round(Number(priceInputs[idx]?.value || 0) * 100) / 100;
+            it.tailorFee = Math.round(Number(feeInputs[idx]?.value || 0) * 100) / 100;
+          });
+          t.tailorFee = Math.round(t.items.reduce((a, x) => a + Number(x.tailorFee || 0), 0) * 100) / 100;
+          updatedItems = t.items;
+        } else if (Array.isArray(t.items) && t.items.length === 1) {
+          t.items[0].price = newTotal;
+          updatedItems = t.items;
+        }
+        t.updatedAt = ts;
+        if (newDue) {
+          propagateDueDateToSiblings(cust, t.date, newDue, ts, t.id);
+          cust.deliveryDate = newDue;
+        }
+      } else if (targets.length > 1) {
+        let left = newPaid;
+        targets.forEach((t, idx) => {
+          const share = idx === targets.length - 1 ? left : Math.min(left, Number(t.total || 0));
+          t.paid = Math.round(share * 100) / 100;
+          left = Math.round((left - t.paid) * 100) / 100;
+          if (newDue) t.dueDate = newDue;
+          t.updatedAt = ts;
+        });
+      }
+      cust.updatedAt = ts;
+      await persistLocalAndSync();
+      const primary = targets[0];
+      if (primary && (primary.visitId || primary.sysOrderId)) {
+        cloud.queueOrderUpdate({
+          visitId: primary.visitId || null,
+          sysOrderId: primary.sysOrderId || null,
+          total: newTotal,
+          paid: newPaid,
+          dueDate: newDue || null,
+          notes: newNote,
+          items: updatedItems,
+          date: todayIso(),
+        });
+      }
+      closeModal("modal-op-detail");
+      renderAll();
+      showToast("تم حفظ التعديلات وإرسالها للسيستم.");
+    });
+  }
   openModal("modal-op-detail");
 }
 
