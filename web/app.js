@@ -1204,6 +1204,7 @@ async function saveEditPaidForm(e) {
   const targets = cust.transactions.filter((t) => ids.has(t.id));
   let left = newPaid;
   const byVisitPaid = new Map();
+  const bySysPaid = new Map();
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i];
     const share = targets.length === 1 || i === targets.length - 1 ? left : Math.min(left, Number(t.total || 0));
@@ -1217,10 +1218,16 @@ async function saveEditPaidForm(e) {
     if (idx !== -1) cust.transactions[idx] = updated;
     if (updated.visitId) {
       byVisitPaid.set(updated.visitId, Math.round(((byVisitPaid.get(updated.visitId) || 0) + rounded) * 100) / 100);
+    } else if (updated.sysOrderId) {
+      const sid = Number(updated.sysOrderId);
+      bySysPaid.set(sid, Math.round(((bySysPaid.get(sid) || 0) + rounded) * 100) / 100);
     }
   }
   for (const [vId, vPaid] of byVisitPaid.entries()) {
     cloud.queueSetPaid(vId, vPaid, todayIso());
+  }
+  for (const [sId, sPaid] of bySysPaid.entries()) {
+    cloud.queueOrderUpdate({ sysOrderId: sId, paid: sPaid, date: todayIso() });
   }
   state.editingPaid = null;
   closeModal("modal-edit-paid");
@@ -1340,15 +1347,35 @@ async function saveTxForm(e) {
 
   const cust0 = state.db.customers.find((c) => c.id === customerId);
   const before = txId && cust0 ? (cust0.transactions || []).find((t) => t.id === Number(txId)) : null;
+  const nextTotal = Math.round(Number($("tx-total").value || 0) * 100) / 100;
+  const nextPaid = Math.round(Number($("tx-paid").value || 0) * 100) / 100;
+  const nextFee = Math.round(Number($("tx-fee").value || 0) * 100) / 100;
+  const nextItems =
+    before && Array.isArray(before.items)
+      ? before.items.length === 1
+        ? [{ ...before.items[0], price: nextTotal, tailorFee: nextFee }]
+        : before.items
+      : undefined;
   const payload = {
-    ...(before ? { visitId: before.visitId, fabricId: before.fabricId, fabricSource: before.fabricSource, dueDate: before.dueDate, items: before.items } : {}),
-    tailorFee: Number($("tx-fee").value || 0),
+    ...(before
+      ? {
+          visitId: before.visitId,
+          sysOrderId: before.sysOrderId,
+          orderNo: before.orderNo,
+          status: before.status,
+          fabricId: before.fabricId,
+          fabricSource: before.fabricSource,
+          dueDate: before.dueDate,
+          items: nextItems,
+        }
+      : {}),
+    tailorFee: nextFee,
     date: $("tx-date").value,
     item: $("tx-item").value.trim(),
     fabric: $("tx-fabric").value.trim(),
     meters: $("tx-meters").value.trim(),
-    total: Number($("tx-total").value || 0),
-    paid: Number($("tx-paid").value || 0),
+    total: nextTotal,
+    paid: nextPaid,
     note: $("tx-note").value,
   };
 
@@ -1362,8 +1389,17 @@ async function saveTxForm(e) {
       const idx = cust.transactions.findIndex((t) => t.id === updated.id);
       if (idx !== -1) cust.transactions[idx] = updated;
     }
-    if (before && before.visitId && updated.paid !== before.paid) {
-      cloud.queueSetPaid(before.visitId, updated.paid, updated.date);
+    if (before && (before.visitId || before.sysOrderId)) {
+      cloud.queueOrderUpdate({
+        visitId: before.visitId || null,
+        sysOrderId: before.sysOrderId || null,
+        total: updated.total,
+        paid: updated.paid,
+        dueDate: updated.dueDate || null,
+        notes: updated.note,
+        items: Array.isArray(nextItems) && nextItems.length === 1 ? nextItems : null,
+        date: todayIso(),
+      });
     }
     showToast("تم تعديل المعاملة وحفظها.");
   } else {
