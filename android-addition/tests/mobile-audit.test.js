@@ -600,4 +600,89 @@ test("8. delivery button visibility across all 4 order states and balance === 0 
   assert.equal(orderMsgs[0].payload.orderMsgId, "v-40");
 });
 
+test("9. upgrading to syncVersion 2 automatically re-pulls all customers once to restore measurements after Clob fix", async () => {
+  const { sandbox } = loadAllAndroidScripts();
+  const Cloud = sandbox.AlMostafaCloud;
+
+  let savedState = {
+    mark: "0x0000000000009999", // already advanced from old buggy sync
+    delMark: "0x0000000000000000",
+    initialPushDone: true,
+    outbox: [],
+    watch: {},
+    results: {},
+    orders: {},
+  };
+  const customers = [
+    {
+      id: Cloud.SYS_ID_BASE + 8,
+      sysId: 8,
+      sysUid: "mikha-uid-8",
+      name: "ميخا",
+      phone: "",
+      measurements: { chest: "", belly: "", shoulder: "", sleeve: "", jacketLen: "", neck: "", waist: "", seat: "", thigh: "", trouserLen: "", leg: "", fly: "" },
+      transactions: [{ id: Cloud.SYS_ID_BASE + 8, sysOrderId: 8, orderNo: "T-000008", date: "2026-12-03", item: "طلب تفصيل T-000008", total: 450, paid: 450, status: "COMPLETED" }],
+    },
+  ];
+  const seenMarks = [];
+
+  const cloud = Cloud.create({
+    device: "الموبايل",
+    isConfigured: async () => true,
+    loadState: async () => savedState,
+    saveState: async (st) => {
+      savedState = JSON.parse(JSON.stringify(st));
+    },
+    getCustomers: () => customers,
+    upsertCustomers: async (list) => {
+      for (const raw of list) {
+        const target = customers.find((c) => c.id === raw.id);
+        if (target) Object.assign(target, raw);
+      }
+    },
+    removeCustomers: async () => {},
+    run: async (reqs) =>
+      reqs.map((r) => {
+        if (r.name === "ping") return [{ ok: 1, schema_version: 13 }];
+        if (r.name === "customers") {
+          seenMarks.push(r.params.mark);
+          if (r.params.mark === "0x0000000000000000") {
+            return [
+              {
+                id: 8,
+                uid: "mikha-uid-8",
+                app_id: null,
+                name: "ميخا",
+                phone: "",
+                notes: "",
+                measurements: JSON.stringify({ waist: "40", seat: "50", thigh: "32", trouserLen: "97", leg: "16", fly: "23" }),
+                trouser_tailor: "فايز",
+                rv: "0x0000000000009999",
+              },
+            ];
+          }
+          return [];
+        }
+        return [];
+      }),
+    onChange: () => {},
+  });
+
+  await cloud.start();
+  await cloud.syncNow();
+
+  assert.equal(seenMarks[0], "0x0000000000000000", "upgrade must reset mark once to re-pull all customers");
+  assert.equal(savedState.syncVersion, 2);
+  assert.equal(savedState.mark, "0x0000000000009999");
+  assert.equal(customers[0].measurements.waist, "40");
+  assert.equal(customers[0].measurements.seat, "50");
+  assert.equal(customers[0].measurements.thigh, "32");
+  assert.equal(customers[0].measurements.trouserLen, "97");
+  assert.equal(customers[0].measurements.leg, "16");
+  assert.equal(customers[0].measurements.fly, "23");
+  assert.equal(customers[0].trouserTailor, "فايز");
+  assert.equal(customers[0].transactions.length, 1, "existing order T-000008 stays intact");
+});
+
+
 

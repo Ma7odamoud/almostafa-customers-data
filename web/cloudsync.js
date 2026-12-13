@@ -22,6 +22,8 @@
   "use strict";
 
   const SCHEMA_NEEDED = 11;
+  /** رقم إصدار حالة المزامنة: رفعه بيعمل إعادة سحب مرة واحدة للعملاء عشان يرجّع المقاسات بعد إصلاح قراءة Clob. */
+  const SYNC_STATE_VERSION = 2;
   /** رقم ثابت لعميل جاي من السيستم، نفسه على الموبايل والكمبيوتر (مفيش تكرار بعد مزامنة درايف). */
   const SYS_ID_BASE = 8000000000000000;
   const MEASUREMENT_KEYS = ["chest", "belly", "shoulder", "sleeve", "jacketLen", "neck", "waist", "seat", "thigh", "trouserLen", "leg", "fly"];
@@ -117,6 +119,7 @@
         pendingExpenses: {}, // msgId -> optimistic expense object while waiting for shop PC
         mark: EMPTY_MARK,
         delMark: EMPTY_MARK,
+        syncVersion: SYNC_STATE_VERSION,
         initialPushDone: false,
         lastSyncAt: null,
         lastError: null,
@@ -127,7 +130,14 @@
     async function load() {
       try {
         const saved = await adapter.loadState();
-        if (saved && typeof saved === "object") st = Object.assign(blankState(), saved);
+        if (saved && typeof saved === "object") {
+          const prevVer = Number(saved.syncVersion || 1);
+          st = Object.assign(blankState(), saved);
+          if (prevVer < SYNC_STATE_VERSION) {
+            st.mark = EMPTY_MARK;
+            st.syncVersion = SYNC_STATE_VERSION;
+          }
+        }
       } catch (_) {
         st = blankState();
       }

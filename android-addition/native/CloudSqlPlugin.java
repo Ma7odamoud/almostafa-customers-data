@@ -21,6 +21,7 @@ import java.io.InputStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.sql.Clob;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -216,6 +217,11 @@ public class CloudSqlPlugin extends Plugin {
                                 Object o = rs.getObject(c);
                                 String col = md.getColumnLabel(c);
                                 if (o == null) row.put(col, JSONObject.NULL);
+                                else if (o instanceof Clob) {
+                                    Clob clob = (Clob) o;
+                                    long len = clob.length();
+                                    row.put(col, len > 0 ? clob.getSubString(1, (int) Math.min(len, Integer.MAX_VALUE)) : "");
+                                }
                                 else if (o instanceof BigDecimal) row.put(col, ((BigDecimal) o).doubleValue());
                                 else if (o instanceof Number || o instanceof Boolean) row.put(col, o);
                                 else row.put(col, o.toString());
