@@ -929,6 +929,12 @@ const cloud = AlMostafaCloud.create({
         if (!cleaned[fk] && target[fk]) cleaned[fk] = target[fk];
       }
       Object.assign(target, cleaned);
+      if (Array.isArray(raw._dropTxIds) && raw._dropTxIds.length && Array.isArray(target.transactions)) {
+        const dropSet = new Set(raw._dropTxIds);
+        target.transactions = target.transactions.filter((t) => !dropSet.has(t.id));
+        for (const did of dropSet) state.db.syncMeta.deletedTransactions[String(did)] = ts;
+        delete raw._dropTxIds;
+      }
       if (Array.isArray(raw.transactions)) {
         target.transactions = Array.isArray(target.transactions) ? target.transactions : [];
         for (const rtx of raw.transactions) {
